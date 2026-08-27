@@ -1,8 +1,18 @@
 # ML Review
 
+<p align="center"><img src="ml_review_app/static/brand/ml-review-lockup.svg" alt="ML Review" width="360"></p>
+
 ML Review is a human-in-the-loop systematic-review workspace. It combines a production-like localhost web application with the repository's original Jupyter notebooks for PubMed retrieval, deduplication, embeddings, evidence exploration, AI-assisted screening, full-text review, evaluation, extraction, and publication handoff.
 
 AI output is decision support—not a final clinical or scientific judgment. Human decisions remain separate, override AI decisions when they disagree, and are preserved in the exported audit trail.
+
+## Brand assets
+
+The approved vector assets live in `ml_review_app/static/brand/`:
+
+- `ml-review-mark.svg` — colour app mark and favicon.
+- `ml-review-lockup.svg` — primary logo for light backgrounds.
+- `ml-review-lockup-mono.svg` — one-colour logo for print or constrained exports.
 
 ## What it supports
 

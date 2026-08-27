@@ -5,13 +5,13 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}ML Review{% endblock %}</title>
-  <link rel="icon" href="{{ url_for('static', filename='favicon.svg') }}" type="image/svg+xml">
+  <link rel="icon" href="{{ url_for('static', filename='brand/ml-review-mark.svg') }}" type="image/svg+xml">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/app.css') }}">
   {% block head_scripts %}<script src="{{ url_for('main.plotly_javascript') }}"></script>{% endblock %}
 </head>
 <body>
   <header class="topbar">
-    <a href="{{ url_for('main.index') }}" class="brand"><span class="brand-mark">{{ icon('activity') }}</span><span>ML Review</span></a>
+    <a href="{{ url_for('main.index') }}" class="brand"><img class="brand-mark" src="{{ url_for('static', filename='brand/ml-review-mark.svg') }}" alt="" aria-hidden="true"><span>ML Review</span></a>
     <nav aria-label="Primary navigation">
       {% if manifest %}<a href="{{ url_for('projects.dashboard', project_id=manifest.project_id) }}">{{ icon('grid') }}<span>Overview</span></a>{% endif %}
       {% if manifest %}<a href="{{ url_for('tasks.tasks', project_id=manifest.project_id) }}">{{ icon('activity') }}<span>Tasks</span></a>{% endif %}

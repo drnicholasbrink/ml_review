@@ -3,7 +3,7 @@
 {% block title %}ML Review{% endblock %}
 {% block content %}
 <section class="hero">
-  <span class="hero-icon">{{ icon('sparkles') }}</span>
+  <img class="hero-mark" src="{{ url_for('static', filename='brand/ml-review-mark.svg') }}" alt="ML Review evidence-fold mark">
   <h1>Systematic review workflow,<br>guided end to end.</h1>
   <p>Create a project, import PubMed or CSV records, deduplicate, embed, cluster with Plotly, screen with AI, and export results.</p>
   <a class="button" href="{{ url_for('projects.projects_index') }}"><span>Start a review</span>{{ icon('arrow-right') }}</a>
