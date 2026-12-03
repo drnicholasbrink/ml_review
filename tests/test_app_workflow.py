@@ -128,12 +128,13 @@ def test_pages_and_prerequisite_messages(tmp_path: Path):
     assert b"Use PubMed search" not in setup_page.data
     assert b"Upload CSV</a>" not in setup_page.data
 
+    strategy_limit = app.config["MAX_SEARCH_STRATEGY_LENGTH"]
     oversized_setup = client.post(
         setup_url,
-        data={"search_strategy": "x" * 10_001, "inclusion_criteria": "Include studies."},
+        data={"search_strategy": "x" * (strategy_limit + 1), "inclusion_criteria": "Include studies."},
     )
     assert oversized_setup.status_code == 400
-    assert b"must be 10,000 characters or fewer" in oversized_setup.data
+    assert f"must be {strategy_limit:,} characters or fewer".encode() in oversized_setup.data
 
     assert client.get(f"/projects/{project_id}/embeddings").status_code == 200
     embeddings = client.post(f"/projects/{project_id}/embeddings")
