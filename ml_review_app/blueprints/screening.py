@@ -9,7 +9,8 @@ from urllib.parse import quote
 import pandas as pd
 from flask import Blueprint, current_app, flash, redirect, render_template, request, url_for
 
-from ..services.credential_service import credential_available, resolve_api_key
+from ..services.credential_service import resolve_api_key
+from ..services.model_catalog_service import configured_catalog, require_review_model
 from ..services.full_text_service import (
     apply_full_text_reviews,
     full_text_path,
@@ -304,7 +305,6 @@ def screening(project_id: str):
     source = manifest.get("files", {}).get("selected_records") or manifest.get("files", {}).get("labeled_clusters") or manifest.get("files", {}).get("deduplicated_records")
     source_ready = bool(source and (path / source).exists())
     error = None
-    fallback_available = credential_available("OPENAI_API_KEY")
     action = request.form.get("action", "")
 
     if request.method == "POST" and action in {"review", "abstract_review"}:
@@ -441,8 +441,7 @@ def screening(project_id: str):
             )
             api_key, key_source = resolve_api_key(submitted_key, "OPENAI_API_KEY", required=True)
             model = validate_text(request.form.get("model"), "Full-text screening model", 100, required=True)
-            if model not in {"gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna"}:
-                raise ValueError("Choose a supported OpenAI full-text screening model")
+            require_review_model(model, api_key, key_source, "full-text screening")
             resume = request.form.get("resume") == "on"
             full_text_files = {}
             for record_key in manifest.get("full_text_documents", {}):
@@ -512,8 +511,7 @@ def screening(project_id: str):
                 )
                 api_key, key_source = resolve_api_key(submitted_key, "OPENAI_API_KEY", required=True)
                 model = validate_text(request.form.get("model"), "Screening model", 100, required=True)
-                if model not in {"gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna"}:
-                    raise ValueError("Choose a supported OpenAI screening model")
+                require_review_model(model, api_key, key_source, "screening")
                 resume = request.form.get("resume") == "on"
 
                 def run_screening(progress):
@@ -580,7 +578,7 @@ def screening(project_id: str):
         if error:
             return render_template(
                 "screening.html", manifest=manifest, criteria=criteria, rows=None, error=error,
-                source_ready=source_ready, fallback_available=fallback_available, pagination=None,
+                source_ready=source_ready, model_catalog=configured_catalog(), pagination=None,
                 stage="abstract", stage_stats=None, exclusion_categories=EXCLUSION_CATEGORY_LABELS,
             ), 400
 
@@ -603,6 +601,6 @@ def screening(project_id: str):
         rows = _preview_rows(page_df, path, manifest)
     return render_template(
         "screening.html", manifest=manifest, criteria=criteria, rows=rows, error=error,
-        source_ready=source_ready, fallback_available=fallback_available, pagination=pagination,
+        source_ready=source_ready, model_catalog=configured_catalog(), pagination=pagination,
         stage=stage, stage_stats=stats, exclusion_categories=EXCLUSION_CATEGORY_LABELS,
     )

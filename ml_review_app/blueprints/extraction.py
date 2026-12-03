@@ -9,7 +9,8 @@ from urllib.parse import quote
 import pandas as pd
 from flask import Blueprint, current_app, redirect, render_template, request, url_for
 
-from ..services.credential_service import credential_available, resolve_api_key
+from ..services.credential_service import resolve_api_key
+from ..services.model_catalog_service import configured_catalog, require_review_model
 from ..services.extraction_service import extract_csv, extraction_candidates, write_extraction_exports
 from ..services.full_text_service import full_text_path
 from ..services.project_service import load_manifest, project_dir, save_manifest
@@ -94,7 +95,6 @@ def extraction(project_id: str):
     source_ready = bool(screening_path and screening_path.is_file())
     criteria_path = path / "inclusion_criteria.txt"
     criteria = criteria_path.read_text() if criteria_path.is_file() else ""
-    fallback_available = credential_available("OPENAI_API_KEY")
     error = None
     rows = None
     candidate_count = 0
@@ -133,9 +133,7 @@ def extraction(project_id: str):
             )
             api_key, key_source = resolve_api_key(submitted_key, "OPENAI_API_KEY", required=True)
             model = validate_text(request.form.get("model"), "Extraction model", 100, required=True)
-            allowed_models = {"gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna"}
-            if model not in allowed_models:
-                raise ValueError("Choose a supported OpenAI extraction model")
+            require_review_model(model, api_key, key_source, "extraction")
             scope = request.form.get("scope", "test")
             if scope not in {"test", "full"}:
                 raise ValueError("Choose a test or full extraction run")
@@ -199,7 +197,7 @@ def extraction(project_id: str):
         manifest=manifest,
         criteria=criteria,
         source_ready=source_ready,
-        fallback_available=fallback_available,
+        model_catalog=configured_catalog(),
         candidate_count=candidate_count,
         candidate_rows=candidate_rows,
         full_text_count=full_text_count,

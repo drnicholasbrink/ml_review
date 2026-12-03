@@ -1,0 +1,26 @@
+{% macro review_model_picker(catalog, saved, default) %}
+{% set preferred = saved or default %}
+<select name="model" required>
+  <option value="" disabled{% if preferred not in catalog.models %} selected{% endif %}>Choose a model</option>
+  {% for model in catalog.models %}
+  <option value="{{ model }}"{% if model == preferred %} selected{% endif %}>{{ model }}</option>
+  {% endfor %}
+  {% if catalog.manual_only %}
+  <optgroup label="For a request-only key">
+    {% for model in catalog.manual_only %}
+    <option value="{{ model }}">{{ model }} (request-only key)</option>
+    {% endfor %}
+  </optgroup>
+  {% endif %}
+</select>
+{% if saved and saved not in catalog.models %}
+<small>Saved model <code>{{ saved }}</code> is not selectable in this catalog. Previous results keep their recorded model.</small>
+{% endif %}
+{% if catalog.source == "account" %}
+<small>Compatible models reported for the configured account. Availability can change. For a key entered here, use a fallback GPT-5.6 model.</small>
+{% elif catalog.source == "unavailable" %}
+<small>The configured account catalog could not be checked. Showing known fallback models only.</small>
+{% else %}
+<small>No configured OpenAI key. Showing known fallback models for a key entered here.</small>
+{% endif %}
+{% endmacro %}

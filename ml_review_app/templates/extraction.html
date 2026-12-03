@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_model_picker.html" import review_model_picker %}
 {% from "_review_components.html" import source_links, full_text_controls with context %}
 {% block title %}Extraction · ML Review{% endblock %}
 {% block content %}
@@ -64,16 +65,12 @@
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <label>
       <span class="label-with-help">OpenAI API key <a class="info-link" href="https://help.openai.com/en/articles/4936850-where-do-i-find-my-openai-api-key" target="_blank" rel="noopener" aria-label="How to create an OpenAI API key">i</a></span>
-      <input type="password" name="openai_api_key" maxlength="512" autocomplete="off" placeholder="{% if fallback_available %}Configured key available{% else %}Enter an OpenAI API key{% endif %}">
+      <input type="password" name="openai_api_key" maxlength="512" autocomplete="off" placeholder="{% if model_catalog.source != 'not_configured' %}Leave blank to use the configured key{% else %}Enter an OpenAI API key{% endif %}">
       <small>Used for this request only and never written to the project.</small>
     </label>
     <div class="form-inline">
       <label>Extraction model
-        <select name="model">
-          <option value="gpt-5.6-luna" {% if manifest.extraction_model not in ['gpt-5.6-sol', 'gpt-5.6-terra'] %}selected{% endif %}>gpt-5.6-luna</option>
-          <option value="gpt-5.6-terra" {% if manifest.extraction_model == 'gpt-5.6-terra' %}selected{% endif %}>gpt-5.6-terra</option>
-          <option value="gpt-5.6-sol" {% if manifest.extraction_model == 'gpt-5.6-sol' %}selected{% endif %}>gpt-5.6-sol</option>
-        </select>
+        {{ review_model_picker(model_catalog, manifest.extraction_model, config.DEFAULT_EXTRACTION_MODEL) }}
       </label>
       <label>Run scope
         <select name="scope"><option value="test">Test sample first</option><option value="full">Full eligible set</option></select>
