@@ -14,7 +14,7 @@
   </label>
   <label>Start date <input name="mindate" maxlength="10" inputmode="numeric" placeholder="YYYY/MM/DD" value="{{ mindate }}"></label>
   <label>End date <input name="maxdate" maxlength="10" inputmode="numeric" placeholder="YYYY/MM/DD" value="{{ maxdate }}"></label>
-  <label>Maximum records to fetch <input type="number" min="1" max="10000" name="retmax" value="{{ retmax }}"></label>
+  <label>Maximum records to fetch <input type="number" min="1" max="{{ config.MAX_PUBMED_RECORDS }}" name="retmax" value="{{ retmax }}"><small>PubMed ESearch can retrieve the first {{ "{:,}".format(config.MAX_PUBMED_RECORDS) }} records for a query. The count may be higher.</small></label>
   <div class="form-actions"><button name="action" value="count" type="submit" {% if not query or (monitored_task and monitored_task.state in ['queued', 'running']) %}disabled{% endif %}>Count records</button><button class="secondary" name="action" value="fetch" type="submit" {% if not query or (monitored_task and monitored_task.state in ['queued', 'running']) %}disabled{% endif %}>Fetch records in background</button></div>
 </form>
 {% if count is not none %}<p class="card"><strong>Count: {{ count }}</strong>{% if mindate and maxdate %}<br><small>Scope: {{ mindate }} through {{ maxdate }}. Fetch remains capped at {{ retmax }} records.</small>{% else %}<br><small>All-date query. Fetch remains capped at {{ retmax }} records.</small>{% endif %}</p>{% endif %}

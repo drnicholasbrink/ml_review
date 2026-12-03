@@ -8,7 +8,7 @@ from flask import Blueprint, current_app, redirect, render_template, request, ur
 
 from ..services.credential_service import credential_available, resolve_api_key
 from ..services.project_service import invalidate_outputs, load_manifest, project_dir, save_manifest
-from ..services.pubmed_service import PubMedResponseError, count_pubmed, fetch_pubmed_records
+from ..services.pubmed_service import PubMedResponseError, PubMedSearchRejected, count_pubmed, fetch_pubmed_records
 from ..services.validation_service import parse_bounded_int, validate_date_range, validate_text
 
 bp = Blueprint("pubmed", __name__, url_prefix="/projects/<project_id>/pubmed")
@@ -91,7 +91,10 @@ def pubmed(project_id: str):
                     title="Fetch PubMed records",
                     target=run_pubmed_fetch,
                     result_url=url_for("pubmed.pubmed", project_id=project_id),
-                    failure_message="PubMed could not complete the fetch. Check the connection and query, then resume the task.",
+                    failure_message=(
+                        "PubMed could not complete the fetch. Try Count records to check the saved query "
+                        "before retrying. If the query runs outside ML Review, you can import its citations as CSV."
+                    ),
                 )
                 return redirect(url_for("pubmed.pubmed", project_id=project_id, task=task["task_id"]))
             else:
@@ -99,6 +102,9 @@ def pubmed(project_id: str):
         except ValueError as exc:
             error = str(exc)
             status_code = 400
+        except PubMedSearchRejected as exc:
+            error = str(exc)
+            status_code = 422
         except requests.RequestException:
             error = "PubMed could not be reached. Check the connection and try again."
             status_code = 502
