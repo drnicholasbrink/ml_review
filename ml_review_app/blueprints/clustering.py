@@ -3,8 +3,19 @@
 from __future__ import annotations
 
 import pandas as pd
-from flask import Blueprint, current_app, flash, jsonify, redirect, render_template, request, url_for
+from flask import Blueprint, abort, current_app, flash, jsonify, redirect, render_template, request, url_for
+from openai import OpenAIError
 
+from ..services.cluster_evidence_service import build_cluster_evidence, build_cluster_labels
+from ..services.cluster_summary_service import (
+    DEFAULT_MODEL,
+    INPUT_MAX_BYTES,
+    OUTPUT_MAX_TOKENS,
+    get_cached_cluster_summary,
+    summarize_cluster_evidence,
+)
+from ..services.clustering_trace_service import trace_cluster_records
+from ..services.credential_service import credential_available, resolve_api_key
 from ..services.clustering_service import (
     activate_run,
     analyze_clustering_source,
@@ -15,7 +26,7 @@ from ..services.clustering_service import (
     load_clustering_state,
 )
 from ..services.project_service import invalidate_outputs, load_manifest, project_dir, save_manifest
-from ..services.validation_service import parse_bounded_int
+from ..services.validation_service import parse_bounded_int, validate_text
 
 bp = Blueprint("clustering", __name__, url_prefix="/projects/<project_id>/clustering")
 
@@ -121,6 +132,88 @@ def search(project_id: str):
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
     return jsonify(result)
+
+
+def _saved_run(project_id: str, run_id: str):
+    path = project_dir(current_app.config["RUNTIME_DIR"], project_id)
+    run = get_run(load_clustering_state(path), run_id)
+    if run is None:
+        abort(404)
+    output = (path / run["output_file"]).resolve()
+    if not output.is_relative_to(path.resolve()) or not output.is_file():
+        abort(404)
+    return path, run, output
+
+
+@bp.get("/labels/<run_id>")
+def cluster_labels(project_id: str, run_id: str):
+    """Compute local title/abstract labels for an explicit immutable run."""
+    _path, _run, output = _saved_run(project_id, run_id)
+    frame = pd.read_csv(output, usecols=lambda c: c in {"Cluster", "Title", "Abstract"})
+    labels = build_cluster_labels(frame)
+    return jsonify({"run_id": run_id, "labels": labels})
+
+
+@bp.get("/trace")
+def paper_trace(project_id: str):
+    path = project_dir(current_app.config["RUNTIME_DIR"], project_id)
+    query = request.args.get("q", "").strip()
+    result = None
+    error = None
+    if query:
+        try:
+            result = trace_cluster_records(path, query)
+        except ValueError as exc:
+            error = str(exc)
+    return render_template(
+        "clustering_audit.html", audit_view="trace", project_id=project_id,
+        query=query, trace_result=result, error=error,
+    ), 400 if error else 200
+
+
+@bp.route("/audit/<run_id>/<int:cluster>", methods=["GET", "POST"])
+def cluster_audit(project_id: str, run_id: str, cluster: int):
+    path, run, output = _saved_run(project_id, run_id)
+    columns = {"Cluster", "RecordID", "Title", "Abstract", "Embedding"}
+    frame = pd.read_csv(output, usecols=lambda c: c in columns, dtype={"RecordID": str})
+    if cluster not in set(frame["Cluster"].dropna()):
+        abort(404)
+    evidence = build_cluster_evidence(frame, cluster)
+    model = DEFAULT_MODEL
+    summary = None
+    error = None
+    status = 200
+    summary_blocked = False
+    try:
+        summary = get_cached_cluster_summary(path, run_id, evidence, model=model)
+    except ValueError:
+        error = "This evidence pack exceeds the model summary budget. The local evidence remains available."
+        summary_blocked = True
+        status = 422 if request.method == "POST" else 200
+    if request.method == "POST" and summary is None and not summary_blocked:
+        try:
+            submitted = validate_text(
+                request.form.get("openai_api_key"), "OpenAI API key",
+                current_app.config["MAX_API_KEY_LENGTH"],
+            )
+            api_key, _key_source = resolve_api_key(submitted, "OPENAI_API_KEY", required=True)
+        except ValueError as exc:
+            error, status = str(exc), 400
+        else:
+            try:
+                summarize_cluster_evidence(path, run_id, evidence, model=model, api_key=api_key)
+                return redirect(url_for(
+                    "clustering.cluster_audit", project_id=project_id, run_id=run_id, cluster=cluster,
+                ), code=303)
+            except (OpenAIError, OSError, ValueError):
+                # Provider errors and invalid model output must not expose credentials or excerpts.
+                error, status = "The model summary could not be saved. Local evidence is still available.", 502
+    return render_template(
+        "clustering_audit.html", audit_view="evidence", project_id=project_id,
+        run=run, evidence=evidence, summary=summary, error=error, model=model,
+        summary_blocked=summary_blocked, input_max_bytes=INPUT_MAX_BYTES, output_max_tokens=OUTPUT_MAX_TOKENS,
+        fallback_key=credential_available("OPENAI_API_KEY") if summary is None and not summary_blocked else False,
+    ), status
 
 
 @bp.post("/finalize")

@@ -1,0 +1,113 @@
+{% extends "base.html" %}
+{% block title %}Cluster audit · ML Review{% endblock %}
+{% block content %}
+<p><a href="{{ url_for('clustering.clustering', project_id=project_id) }}">Back to clustering map</a></p>
+{% if error %}<p class="notice" role="alert">{{ error }}</p>{% endif %}
+{% if audit_view == "trace" %}
+<h1>Paper trail</h1>
+<p class="page-intro">Trace articles through the active branch. A cluster not advancing is not a screening exclusion.</p>
+<form method="get" action="{{ url_for('clustering.paper_trace', project_id=project_id) }}" class="card form-inline">
+  <label>DOI, record ID or title <input name="q" type="search" maxlength="350" value="{{ query }}" required></label>
+  <button type="submit">Find paper trail</button>
+</form>
+{% if trace_result %}
+<p>Active branch: {{ trace_result.active_run_id or 'none' }}.</p>
+{% if trace_result.truncated %}<p>Not all matches are shown. Search by exact DOI or record ID to narrow the results.</p>{% endif %}
+{% if not trace_result.matches %}<p>No matching paper was found in the supplied records for this branch.</p>{% endif %}
+{% set status_labels = {
+  'retained_by_child': 'Retained in next pass',
+  'dropped_at_parent_selection': 'Cluster did not advance',
+  'active': 'Present in the active run',
+  'missing_from_child': 'Expected in next pass but not found',
+  'selection_unknown': 'No parent selection recorded',
+  'selected_for_screening': 'Selected for screening',
+  'not_selected_for_screening': 'Not selected for screening',
+  'no_screening_selection': 'No screening selection saved for this run',
+  'absent_from_active_run': 'Not found in the active run',
+  'not_in_clustering': 'Not found in the saved clustering branch',
+  'identity_ambiguous': 'Record ID is not unique; this paper cannot be traced reliably'
+} %}
+{% for match in trace_result.matches %}
+<section class="card">
+  <h2>{{ match.title or 'Untitled record' }}</h2>
+  <p>{{ match.record_id }}{% if match.doi %} · {{ match.doi }}{% endif %}</p>
+  <p><strong>{{ status_labels.get(match.status, 'Status not recorded') }}</strong></p>
+  {% if match.steps %}
+  <div class="table-scroll">
+    <table class="cluster-table">
+      <thead><tr><th>Run</th><th>Cluster</th><th>Outcome</th><th>Next run</th><th>Parent clusters carried forward</th></tr></thead>
+      <tbody>
+      {% for step in match.steps %}
+      <tr>
+        <td>{{ step.run_id }}</td>
+        <td>{% if step.cluster is not none %}<a href="{{ url_for('clustering.cluster_audit', project_id=project_id, run_id=step.run_id, cluster=step.cluster) }}">Cluster {{ step.cluster }}</a>{% else %}—{% endif %}</td>
+        <td>{{ status_labels.get(step.status, 'Status not recorded') }}</td>
+        <td>{{ step.next_run_id or '—' }}</td>
+        <td>{{ (step.selected_parent_clusters or []) | join(', ') or '—' }}</td>
+      </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <p class="page-intro">The saved branch shows which clusters advanced. It does not record the reason a reviewer chose those clusters.</p>
+  {% endif %}
+</section>
+{% endfor %}
+{% endif %}
+{% else %}
+<h1>{{ run.run_id }} · Cluster {{ evidence.cluster }}</h1>
+<p class="page-intro">{{ evidence.size }} records in this saved K-means cluster. Opening it does not activate the run or change screening.</p>
+<section class="card stack">
+  <h2>Local cluster evidence</h2>
+  {% if evidence.terms %}<p><strong>Distinctive terms:</strong> {{ evidence.terms | join(' · ') }}</p>
+  {% else %}<p>No distinctive terms were found in the supplied text.</p>{% endif %}
+  <p>{{ evidence.coverage.valid_embeddings }} records with usable embeddings; {{ evidence.coverage.missing_embeddings }} without. The examples below are a limited sample, not the full cluster.</p>
+  {% for group in evidence.groups %}
+  <details {% if loop.first %}open{% endif %}>
+    <summary><strong>{{ group.label }}</strong> · {{ group.size }} records</summary>
+    {% if group.terms %}<p>{{ group.terms | join(' · ') }}</p>{% endif %}
+    {% if group.examples %}
+    <ul>
+      {% for item in group.examples %}
+      <li>
+        <a href="{{ url_for('clustering.paper_trace', project_id=project_id, q=item.record_id) }}">{{ item.title or item.record_id }}</a>
+        {% if item.excerpt %}<p class="abstract-text">{{ item.excerpt }}</p>{% endif %}
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}<p>No excerpt was sampled from this group.</p>{% endif %}
+  </details>
+  {% endfor %}
+</section>
+<section class="card stack">
+  <h2>Optional model summary</h2>
+  {% if summary %}
+  <p class="page-intro">Saved AI summary · {{ summary.model }}. Descriptive only, not a screening judgment.</p>
+  <p>{{ summary.summary }}</p>
+  {% for theme in summary.themes %}
+  {% set labels = evidence.groups | selectattr('id', 'equalto', theme.group_id) | map(attribute='label') | list %}
+  <div>
+    <h3>{{ labels[0] if labels else theme.group_id }}</h3>
+    <p>{{ theme.description }}</p>
+    <p>Examples:
+    {% for record_id in theme.record_ids %}
+      <a href="{{ url_for('clustering.paper_trace', project_id=project_id, q=record_id) }}">{{ record_id }}</a>{{ ', ' if not loop.last else '' }}
+    {% endfor %}
+    </p>
+  </div>
+  {% endfor %}
+  <p><strong>Limitations:</strong> {{ summary.limitations }}</p>
+  {% else %}
+  <p class="page-intro">One request to OpenAI ({{ model }}), which may incur a charge. It sends counts, terms and {{ evidence.coverage.examples }} short examples from this cluster, not the full cluster or embeddings. The evidence payload is capped at {{ input_max_bytes // 1000 }} KB and the response at {{ output_max_tokens }} tokens. The reply is saved for reuse and never changes screening.</p>
+  {% if evidence.coverage.examples and not summary_blocked %}
+  <form method="post" action="{{ url_for('clustering.cluster_audit', project_id=project_id, run_id=run.run_id, cluster=evidence.cluster) }}" class="stack">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    {% if not fallback_key %}<label>OpenAI API key <input name="openai_api_key" type="password" maxlength="512" autocomplete="off" required></label>
+    {% endif %}
+    <div class="form-actions"><button type="submit">Summarise cluster</button></div>
+  </form>
+  {% elif not evidence.coverage.examples %}<p>No examples are available to summarise.</p>{% endif %}
+  {% endif %}
+</section>
+{% endif %}
+{% endblock %}
