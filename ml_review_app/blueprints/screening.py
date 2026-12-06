@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import math
 import re
+from functools import lru_cache
+from pathlib import Path
 from urllib.parse import quote
 
 import pandas as pd
@@ -37,6 +39,32 @@ bp = Blueprint("screening", __name__, url_prefix="/projects/<project_id>/screeni
 LIST_PAGE_SIZE = 30
 REVIEW_FILTERS = {"all", "pending", "priority", "human_reviewed", "auto_reviewed", "disagreements"}
 DECISION_FILTERS = {"any", "include", "exclude", "uncertain"}
+
+
+SCREENING_SOURCE_LABELS = {
+    "selected_records": "Explicit cluster selection",
+    "labeled_clusters": "Active clustering output",
+    "deduplicated_records": "All deduplicated records",
+}
+
+
+@lru_cache(maxsize=32)
+def _scope_row_count(path: Path, file_version: tuple[int, ...]) -> int:
+    # Parse records as screening does; read a single column in bounded chunks.
+    with pd.read_csv(path, usecols=[0], chunksize=10_000) as chunks:
+        return sum(len(chunk) for chunk in chunks)
+
+
+def _screening_scope(source_path: Path | None, source_key: str | None) -> dict:
+    rows = None
+    if source_path is not None:
+        try:
+            stat = source_path.stat()
+            version = (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
+            rows = _scope_row_count(source_path, version)
+        except (OSError, ValueError):
+            pass
+    return {"label": SCREENING_SOURCE_LABELS.get(source_key), "rows": rows}
 
 
 def _identifier(value: object) -> str:
@@ -301,7 +329,9 @@ def screening(project_id: str):
     manifest = load_manifest(path)
     criteria_path = path / "inclusion_criteria.txt"
     criteria = criteria_path.read_text() if criteria_path.exists() else ""
-    source = manifest.get("files", {}).get("selected_records") or manifest.get("files", {}).get("labeled_clusters") or manifest.get("files", {}).get("deduplicated_records")
+    files = manifest.get("files", {})
+    source_key = next((key for key in SCREENING_SOURCE_LABELS if files.get(key)), None)
+    source = files[source_key] if source_key else None
     source_ready = bool(source and (path / source).exists())
     error = None
     fallback_available = credential_available("OPENAI_API_KEY")
@@ -582,6 +612,7 @@ def screening(project_id: str):
                 "screening.html", manifest=manifest, criteria=criteria, rows=None, error=error,
                 source_ready=source_ready, fallback_available=fallback_available, pagination=None,
                 stage="abstract", stage_stats=None, exclusion_categories=EXCLUSION_CATEGORY_LABELS,
+                screening_scope=_screening_scope(path / source if source else None, source_key),
             ), 400
 
     abstract = _load_abstract_results(path, manifest)
@@ -605,4 +636,5 @@ def screening(project_id: str):
         "screening.html", manifest=manifest, criteria=criteria, rows=rows, error=error,
         source_ready=source_ready, fallback_available=fallback_available, pagination=pagination,
         stage=stage, stage_stats=stats, exclusion_categories=EXCLUSION_CATEGORY_LABELS,
+        screening_scope=_screening_scope(path / source if source else None, source_key),
     )
