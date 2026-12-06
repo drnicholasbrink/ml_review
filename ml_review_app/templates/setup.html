@@ -7,8 +7,8 @@
 <form method="post" class="card stack">
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
   <label>PubMed search strategy
-    <textarea name="search_strategy" rows="8" maxlength="10000" required>{{ search_strategy }}</textarea>
-    <small>Maximum 10,000 characters.</small>
+    <textarea name="search_strategy" rows="8" maxlength="{{ config.MAX_SEARCH_STRATEGY_LENGTH }}" required>{{ search_strategy }}</textarea>
+    <small>ML Review accepts up to {{ "{:,}".format(config.MAX_SEARCH_STRATEGY_LENGTH) }} characters. PubMed may impose its own request limits.</small>
   </label>
   <label>Inclusion/exclusion criteria
     <textarea name="inclusion_criteria" rows="10" maxlength="50000" required>{{ criteria }}</textarea>
