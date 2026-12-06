@@ -59,15 +59,46 @@
 
 {% if scores %}<section class="card"><h2>Saved WCSS for {{ active_run.run_id }}</h2><p class="page-intro">This curve was displayed before {{ active_run.n_clusters }} clusters were chosen.</p><div id="active-elbow"></div></section>{% endif %}
 
-<section class="explorer-grid">
-  <div class="card"><h2>Interactive map</h2><p class="page-intro">Click a point to view its citation and abstract.</p>
-    <div class="form-actions"><button id="cluster-label-toggle" class="secondary" type="button" aria-pressed="false">Show cluster themes</button></div>
-    <p id="cluster-label-status" class="page-intro" aria-live="polite"></p><div id="scatter"></div>
+<section id="cluster-map" class="explorer-grid cluster-map-grid">
+  <div class="card cluster-map-card">
+    <header>
+      <h2>Interactive map</h2>
+      <p class="page-intro">Hover to preview a cluster. Click a point to pin its cluster and open the paper.</p>
+    </header>
+    <div id="scatter" aria-describedby="cluster-map-alternative"></div>
+    <p id="cluster-map-alternative" class="visually-hidden">Use the Cluster selector to inspect themes without the Plotly map.</p>
   </div>
-  <aside class="card point-details" id="point-details" aria-live="polite">
-    <h2>Selected record</h2>
-    <p>Choose a point in the map.</p>
-  </aside>
+  <div class="cluster-map-sidebar">
+    <aside class="card cluster-inspector" id="cluster-inspector" aria-labelledby="cluster-inspector-heading">
+      <p class="eyebrow">Saved K-means run</p>
+      <h2 id="cluster-inspector-heading">Cluster themes</h2>
+      <label for="cluster-theme-select">Cluster</label>
+      <select id="cluster-theme-select" aria-controls="cluster-theme-details">
+        <option value="">Follow the map hover</option>
+        {% for summary in cluster_summaries %}
+        <option value="{{ summary.cluster }}">Cluster {{ summary.cluster }} · {{ summary.size }} {{ 'record' if summary.size == 1 else 'records' }}</option>
+        {% endfor %}
+      </select>
+      <div id="cluster-theme-details" class="cluster-theme-details">
+        <p id="cluster-theme-empty" class="page-intro">Hover over a point or choose a cluster to see its themes.</p>
+        <div id="cluster-theme-result" hidden>
+          <div class="cluster-theme-meta">
+            <h3 id="cluster-theme-name"></h3><span class="cluster-theme-badge" id="cluster-theme-mode"></span>
+          </div>
+          <p id="cluster-theme-count" class="page-intro"></p>
+          <p id="cluster-theme-status" class="page-intro"></p>
+          <ul id="cluster-theme-terms" class="cluster-theme-terms" aria-label="Distinctive terms" hidden></ul>
+          <p id="cluster-theme-note" class="cluster-theme-note" hidden>Ranked by how distinctive each phrase is, not by how often it occurs.</p>
+          <a id="cluster-theme-audit" class="cluster-theme-audit" href="#" hidden>Inspect themes and papers</a>
+        </div>
+      </div>
+      <p id="cluster-theme-announcement" class="visually-hidden" role="status"></p>
+    </aside>
+    <aside class="card point-details" id="point-details" aria-live="polite">
+      <h2>Selected record</h2>
+      <p>Choose a point in the map.</p>
+    </aside>
+  </div>
 </section>
 
 <section class="card">
@@ -165,20 +196,31 @@ Plotly.newPlot('active-elbow', [{x: {{ scores|map(attribute='k')|list|tojson }},
 const rows = {{ rows|tojson }};
 const scatter = document.getElementById('scatter');
 const activeRunId = {{ active_run.run_id|tojson }};
-const scatterLayout = responsiveLayout({title: 'Saved t-SNE coordinates', xaxis:{title:'t-SNE 1'}, yaxis:{title:'t-SNE 2'}, margin:{t:55}});
+const clusterCounts = new Map({{ cluster_summaries | tojson }}.map(item => [String(item.cluster), item.size]));
+const scatterLayout = responsiveLayout({
+  uirevision: activeRunId,
+  hovermode: 'closest',
+  xaxis: {title:'t-SNE 1', zeroline:false, gridcolor:'#edf0f5'},
+  yaxis: {title:'t-SNE 2', zeroline:false, gridcolor:'#edf0f5'},
+  margin: {t:22, l:56, b:53, r:20},
+});
+const pointsWithCounts = points => points.map(row => [row.PointID, row.Cluster, clusterCounts.get(String(row.Cluster))]);
 
 function highlightTrace(points, name, color, symbol) {
   return {
     x: points.map(row => row.TSNE_1), y: points.map(row => row.TSNE_2),
-    text: points.map(row => row.Title || row.RecordID), customdata: points.map(row => row.PointID),
+    text: points.map(row => row.Title || row.RecordID), customdata: pointsWithCounts(points),
     mode: 'markers', type: points.length <= 2000 ? 'scatter' : 'scattergl', name, showlegend: points.length > 0,
     marker: {color, symbol, size: 14, opacity: 1, line:{color:'#ffffff',width:1.5}},
-    hovertemplate: `<b>${name}</b><br>%{text}<br>Cluster %{customdata[1]}<extra></extra>`
+    hovertemplate: `<b>${name}</b><br>%{text}<br>Cluster %{customdata[1]} · %{customdata[2]} records<extra></extra>`
   };
 }
 
-let shownLabels = null;
-let cachedLabels = null;
+let pinnedCluster = null;
+let hoveredCluster = null;
+let displayedCluster = null;
+let labelsPromise = null;
+let themeRenderVersion = 0;
 let lastKeywordIds = [];
 let lastStudyIds = [];
 
@@ -190,38 +232,28 @@ function renderScatter(keywordPointIds = [], studyPointIds = []) {
   const searchActive = keywordIds.size > 0 || studyIds.size > 0;
   const baseTrace = {
     x: rows.map(row => row.TSNE_1), y: rows.map(row => row.TSNE_2),
-    text: rows.map(row => row.Title || row.RecordID), customdata: rows.map(row => [row.PointID, row.Cluster]),
+    text: rows.map(row => row.Title || row.RecordID), customdata: pointsWithCounts(rows),
     mode: 'markers', type: rows.length <= 2000 ? 'scatter' : 'scattergl', name: 'All records', showlegend: false,
-    marker: {color: rows.map(row => row.Cluster), colorscale: 'Viridis', size: 10, opacity: searchActive ? 0.2 : 0.85},
-    hovertemplate: '%{text}<br>Cluster %{customdata[1]}<extra></extra>'
+    marker: {color: rows.map(row => row.Cluster), colorscale: 'Viridis', size: 10, opacity: searchActive ? 0.2 : (pinnedCluster === null ? 0.78 : 0.20)},
+    hovertemplate: '%{text}<br>Cluster %{customdata[1]} · %{customdata[2]} records<extra></extra>'
   };
   const keywordRows = rows.filter(row => keywordIds.has(String(row.PointID)));
   const studyRows = rows.filter(row => studyIds.has(String(row.PointID)));
-  const keywordTrace = highlightTrace(keywordRows, 'Keyword match', '#ea580c', 'diamond');
-  keywordTrace.customdata = keywordRows.map(row => [row.PointID, row.Cluster]);
-  const studyTrace = highlightTrace(studyRows, 'Study match', '#7c3aed', 'star');
-  studyTrace.customdata = studyRows.map(row => [row.PointID, row.Cluster]);
-  const traces = [baseTrace, keywordTrace, studyTrace];
-  if (shownLabels) {
-    const centers = new Map();
-    rows.forEach(row => {
-      if (!Number.isFinite(row.TSNE_1) || !Number.isFinite(row.TSNE_2)) return;
-      const point = centers.get(row.Cluster) || {x:0, y:0, count:0};
-      point.x += row.TSNE_1; point.y += row.TSNE_2; point.count += 1;
-      centers.set(row.Cluster, point);
-    });
-    const safeText = value => String(value).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
-    const labelPoints = Array.from(centers, ([id, center]) => ({
-      x:center.x/center.count, y:center.y/center.count,
-      text:`Cluster ${id}: ${safeText((shownLabels[id] || []).slice(0, 2).join(' · ') || 'no distinctive terms')}`
-    }));
+  const traces = [baseTrace];
+  if (pinnedCluster !== null) {
+    const pinned = rows.filter(row => String(row.Cluster) === pinnedCluster);
     traces.push({
-      x: labelPoints.map(point => point.x), y: labelPoints.map(point => point.y),
-      text: labelPoints.map(point => point.text),
-      mode: 'text', type: 'scatter', textfont:{size:12}, showlegend:false, hoverinfo:'skip'
+      ...highlightTrace(pinned, 'Pinned cluster', '#1d3763', 'circle-open'),
+      showlegend: false,
+      marker: {color:'#1d3763', symbol:'circle-open', size:12, opacity:0.78, line:{width:1.4}},
+      hovertemplate: '%{text}<br>Cluster %{customdata[1]} · %{customdata[2]} records<extra></extra>'
     });
   }
-  Plotly.react(scatter, traces, scatterLayout, plotConfig);
+  traces.push(
+    highlightTrace(keywordRows, 'Keyword match', '#ea580c', 'diamond'),
+    highlightTrace(studyRows, 'Study match', '#7c3aed', 'star'),
+  );
+  return Plotly.react(scatter, traces, scatterLayout, plotConfig);
 }
 
 async function loadPointDetails(pointId) {
@@ -248,43 +280,97 @@ async function loadPointDetails(pointId) {
   }
 }
 
-renderScatter();
-scatter.on('plotly_click', event => {
-  const point = event.points[0];
-  if (point && Array.isArray(point.customdata)) loadPointDetails(point.customdata[0]);
-});
+const clusterSelect = document.getElementById('cluster-theme-select');
+const themeEmpty = document.getElementById('cluster-theme-empty');
+const themeResult = document.getElementById('cluster-theme-result');
+const themeName = document.getElementById('cluster-theme-name');
+const themeMode = document.getElementById('cluster-theme-mode');
+const themeCount = document.getElementById('cluster-theme-count');
+const themeStatus = document.getElementById('cluster-theme-status');
+const themeTerms = document.getElementById('cluster-theme-terms');
+const themeNote = document.getElementById('cluster-theme-note');
+const themeAudit = document.getElementById('cluster-theme-audit');
+const themeAnnouncement = document.getElementById('cluster-theme-announcement');
+const allLabelUrl = {{ url_for('clustering.cluster_labels', project_id=manifest.project_id, run_id=active_run.run_id)|tojson }};
+const themeAuditUrl = {{ url_for('clustering.cluster_audit', project_id=manifest.project_id, run_id=active_run.run_id, cluster=0)|tojson }};
 
-const labelToggle = document.getElementById('cluster-label-toggle');
-const labelStatus = document.getElementById('cluster-label-status');
-labelToggle.addEventListener('click', async () => {
-  if (shownLabels) {
-    shownLabels = null;
-    labelToggle.textContent = 'Show cluster themes';
-    labelToggle.setAttribute('aria-pressed', 'false');
-    labelStatus.textContent = '';
-    renderScatter(lastKeywordIds, lastStudyIds);
-    return;
-  }
-  labelToggle.disabled = true;
-  labelStatus.textContent = 'Finding distinctive terms in the saved clusters…';
-  try {
-    if (!cachedLabels) {
-      const response = await fetch({{ url_for('clustering.cluster_labels', project_id=manifest.project_id, run_id=active_run.run_id)|tojson }});
+function fetchClusterLabels() {
+  if (!labelsPromise) {
+    labelsPromise = fetch(allLabelUrl).then(async response => {
       if (!response.ok) throw new Error('Cluster themes could not be loaded.');
       const result = await response.json();
-      if (result.run_id !== activeRunId) throw new Error('Reload this page to see the current run.');
-      cachedLabels = result.labels;
-    }
-    shownLabels = cachedLabels;
-    labelToggle.textContent = 'Hide cluster themes';
-    labelToggle.setAttribute('aria-pressed', 'true');
-    labelStatus.textContent = 'Labels describe title and abstract terms, not study eligibility.';
-    renderScatter(lastKeywordIds, lastStudyIds);
-  } catch (error) {
-    labelStatus.textContent = error.message;
-  } finally {
-    labelToggle.disabled = false;
+      if (result.run_id !== activeRunId || !result.labels) throw new Error('Cluster themes could not be loaded.');
+      return result.labels;
+    }).catch(error => {
+      labelsPromise = null;
+      throw error;
+    });
   }
+  return labelsPromise;
+}
+
+async function showClusterTheme(cluster, {announce = false, force = false} = {}) {
+  if (!force && displayedCluster === cluster) return;
+  displayedCluster = cluster;
+  const version = ++themeRenderVersion;
+  const selected = cluster !== null && clusterCounts.has(cluster);
+  themeEmpty.hidden = selected;
+  themeResult.hidden = !selected;
+  if (!selected) return;
+  const count = clusterCounts.get(cluster);
+  const countText = `${count.toLocaleString()} ${count === 1 ? 'record' : 'records'} · ${(100 * count / rows.length).toFixed(1)}% of this run`;
+  themeName.textContent = `Cluster ${cluster}`;
+  themeMode.textContent = pinnedCluster === null ? 'Preview' : 'Pinned';
+  themeCount.textContent = countText;
+  themeTerms.hidden = true;
+  themeNote.hidden = true;
+  themeTerms.replaceChildren();
+  themeStatus.textContent = 'Loading distinctive terms…';
+  themeStatus.hidden = false;
+  themeAudit.href = themeAuditUrl.replace(/0$/, encodeURIComponent(cluster));
+  themeAudit.hidden = false;
+  try {
+    const labels = await fetchClusterLabels();
+    if (version !== themeRenderVersion) return;
+    const terms = Array.isArray(labels[cluster]) ? labels[cluster].slice(0, 6) : [];
+    for (const term of terms) {
+      themeTerms.appendChild(Object.assign(document.createElement('li'), {textContent: String(term)}));
+    }
+    themeTerms.hidden = !terms.length;
+    themeNote.hidden = !terms.length;
+    themeStatus.hidden = Boolean(terms.length);
+    themeStatus.textContent = terms.length ? '' : 'No distinctive terms in the supplied titles and abstracts.';
+    if (announce) themeAnnouncement.textContent = `Cluster ${cluster}. ${countText}. ${terms.join(', ')}`;
+  } catch {
+    if (version !== themeRenderVersion) return;
+    themeStatus.textContent = 'Could not load terms. Re-select a cluster to retry, or open the audit below.';
+    if (announce) themeAnnouncement.textContent = themeStatus.textContent;
+  }
+}
+
+function pinCluster(cluster) {
+  if (cluster !== null && !clusterCounts.has(cluster)) return;
+  const changed = pinnedCluster !== cluster;
+  pinnedCluster = cluster;
+  clusterSelect.value = cluster ?? '';
+  showClusterTheme(cluster ?? hoveredCluster, {announce: true, force: true});
+  if (changed) renderScatter(lastKeywordIds, lastStudyIds);
+}
+clusterSelect.addEventListener('change', () => pinCluster(clusterSelect.value || null));
+
+renderScatter().then(() => {
+  scatter.on('plotly_hover', event => {
+    const point = event.points[0];
+    if (!Array.isArray(point?.customdata)) return;
+    hoveredCluster = String(point.customdata[1]);
+    if (pinnedCluster === null) showClusterTheme(hoveredCluster);
+  });
+  scatter.on('plotly_click', event => {
+    const point = event.points[0];
+    if (!Array.isArray(point?.customdata)) return;
+    pinCluster(String(point.customdata[1]));
+    loadPointDetails(point.customdata[0]);
+  });
 });
 
 const searchForm = document.getElementById('cluster-search-form');

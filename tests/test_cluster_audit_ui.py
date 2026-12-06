@@ -65,7 +65,14 @@ def test_audit_links_and_trace_do_not_mutate_project_or_call_model(tmp_path, mon
     monkeypatch.setattr(cluster_summary_service, "OpenAI", unexpected)
     page = client.get(uri)
     assert page.status_code == 200
-    assert b"Show cluster themes" in page.data
+    assert b"Cluster themes" in page.data
+    assert b'id="cluster-theme-select" aria-controls="cluster-theme-details"' in page.data
+    assert b'<option value="0">Cluster 0' in page.data
+    assert "Cluster 0 · 2 records" in page.get_data(as_text=True)
+    assert b'id="cluster-theme-announcement" class="visually-hidden" role="status"' in page.data
+    assert b"plotly_hover" in page.data and b"plotly_click" in page.data
+    assert b"mode: 'text'" not in page.data
+    assert b"Show cluster themes" not in page.data
     assert b"Find paper trail" in page.data
     labels = client.get(f"{uri}/labels/run_001")
     assert labels.status_code == 200
