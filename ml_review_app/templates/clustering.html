@@ -99,7 +99,13 @@
           <p id="cluster-theme-count" class="page-intro"></p>
           <p id="cluster-theme-status" class="page-intro"></p>
           <ul id="cluster-theme-terms" class="cluster-theme-terms" aria-label="Distinctive terms" hidden></ul>
-          <p id="cluster-theme-note" class="cluster-theme-note" hidden>Ranked by how distinctive each phrase is, not by how often it occurs.</p>
+          <p id="cluster-theme-note" class="cluster-theme-note" hidden></p>
+          <details id="cluster-theme-more" class="cluster-theme-more" hidden>
+            <summary id="cluster-theme-more-heading">More phrases and example papers</summary>
+            <ul id="cluster-theme-more-terms" class="cluster-theme-terms" aria-label="More distinctive phrases"></ul>
+            <p id="cluster-theme-example-heading" class="cluster-theme-example-heading" hidden>Example papers</p>
+            <ul id="cluster-theme-examples" class="cluster-theme-examples" hidden></ul>
+          </details>
           <a id="cluster-theme-audit" class="cluster-theme-audit" href="#" hidden>Inspect {{ 'themes and papers' if outcome == 'all' else 'whole saved cluster' }}</a>
         </div>
       </div>
@@ -312,6 +318,11 @@ const themeCount = document.getElementById('cluster-theme-count');
 const themeStatus = document.getElementById('cluster-theme-status');
 const themeTerms = document.getElementById('cluster-theme-terms');
 const themeNote = document.getElementById('cluster-theme-note');
+const themeMore = document.getElementById('cluster-theme-more');
+const themeMoreHeading = document.getElementById('cluster-theme-more-heading');
+const themeMoreTerms = document.getElementById('cluster-theme-more-terms');
+const themeExampleHeading = document.getElementById('cluster-theme-example-heading');
+const themeExamples = document.getElementById('cluster-theme-examples');
 const themeAudit = document.getElementById('cluster-theme-audit');
 const themeAnnouncement = document.getElementById('cluster-theme-announcement');
 const allLabelUrl = {{ url_for('clustering.cluster_labels', project_id=manifest.project_id, run_id=active_run.run_id, outcome=outcome)|tojson }};
@@ -322,14 +333,66 @@ function fetchClusterLabels() {
     labelsPromise = fetch(allLabelUrl).then(async response => {
       if (!response.ok) throw new Error('Cluster themes could not be loaded.');
       const result = await response.json();
-      if (result.run_id !== activeRunId || result.outcome !== currentOutcome || !result.labels) throw new Error('Cluster themes could not be loaded.');
-      return result.labels;
+      if (result.run_id !== activeRunId || result.outcome !== currentOutcome || !result.themes) throw new Error('Cluster themes could not be loaded.');
+      return result.themes;
     }).catch(error => {
       labelsPromise = null;
       throw error;
     });
   }
   return labelsPromise;
+}
+
+function makeThemePhrase(phrase, recordCount, backgroundCount) {
+  const item = document.createElement('li');
+  const row = document.createElement('div');
+  row.className = 'cluster-phrase-row';
+  const label = document.createElement('strong');
+  label.textContent = phrase.text;
+  const support = document.createElement('span');
+  support.className = 'cluster-phrase-count';
+  support.textContent = `${phrase.record_count}/${recordCount}`;
+  support.setAttribute('aria-label', `${phrase.record_count} of ${recordCount} records`);
+  row.append(label, support);
+  const bar = document.createElement('meter');
+  bar.min = 0;
+  bar.max = recordCount;
+  bar.value = phrase.record_count;
+  bar.className = 'cluster-phrase-meter';
+  bar.setAttribute('aria-hidden', 'true');
+  item.append(row, bar);
+  if (backgroundCount > 0) {
+    const compare = document.createElement('small');
+    compare.className = 'cluster-phrase-compare';
+    compare.textContent = `${phrase.background_count}/${backgroundCount} in other visible clusters`;
+    item.appendChild(compare);
+  }
+  return item;
+}
+
+function drawThemeExamples(terms) {
+  const examples = new Map();
+  terms.forEach(term => (term.examples || []).forEach(example => {
+    if (example.point_id && !examples.has(example.point_id)) examples.set(example.point_id, example);
+  }));
+  Array.from(examples.values()).slice(0, 4).forEach(example => {
+    const item = document.createElement('li');
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'cluster-theme-paper';
+    button.textContent = example.title || 'Open supporting paper';
+    button.addEventListener('click', async () => {
+      await loadPointDetails(example.point_id);
+      const details = document.getElementById('point-details');
+      const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      details.scrollIntoView({behavior: reducedMotion ? 'auto' : 'smooth', block:'nearest'});
+    });
+    item.appendChild(button);
+    themeExamples.appendChild(item);
+  });
+  themeExampleHeading.hidden = !examples.size;
+  themeExamples.hidden = !examples.size;
+  return examples.size;
 }
 
 async function showClusterTheme(cluster, {announce = false, force = false} = {}) {
@@ -347,23 +410,45 @@ async function showClusterTheme(cluster, {announce = false, force = false} = {})
   themeCount.textContent = countText;
   themeTerms.hidden = true;
   themeNote.hidden = true;
+  themeMore.hidden = true;
+  themeMore.open = false;
   themeTerms.replaceChildren();
+  themeMoreTerms.replaceChildren();
+  themeExamples.replaceChildren();
   themeStatus.textContent = 'Loading distinctive terms…';
   themeStatus.hidden = false;
   themeAudit.href = themeAuditUrl.replace(/\/0(?=\?|\$)/, `/${encodeURIComponent(cluster)}`);
   themeAudit.hidden = false;
   try {
-    const labels = await fetchClusterLabels();
+    const themes = await fetchClusterLabels();
     if (version !== themeRenderVersion) return;
-    const terms = Array.isArray(labels[cluster]) ? labels[cluster].slice(0, 6) : [];
-    for (const term of terms) {
-      themeTerms.appendChild(Object.assign(document.createElement('li'), {textContent: String(term)}));
+    const group = themes[cluster];
+    if (group && group.record_count !== count) {
+      themeStatus.textContent = 'Screening results changed. Reload this map to refresh the theme counts.';
+      return;
     }
+    const terms = group?.phrases || [];
+    terms.forEach((phrase, index) => {
+      const list = index < 3 ? themeTerms : themeMoreTerms;
+      list.appendChild(makeThemePhrase(phrase, group.record_count, group.background_count));
+    });
+    const exampleCount = drawThemeExamples(terms);
+    themeMore.hidden = terms.length <= 3 && !exampleCount;
+    themeMoreHeading.textContent = terms.length > 3
+      ? `Show ${terms.length - 3} more phrases${exampleCount ? ' and examples' : ''}`
+      : 'Show example papers';
     themeTerms.hidden = !terms.length;
     themeNote.hidden = !terms.length;
+    if (terms.length) {
+      const comparison = group.record_count === 1
+        ? 'These phrases describe a single paper, not a shared theme.'
+        : (group.background_count ? 'Ranked by how distinctive they are within this view.'
+          : 'No other clusters are visible for comparison.');
+      themeNote.textContent = `${group.abstract_count}/${group.record_count} have abstracts. ${comparison}`;
+    }
     themeStatus.hidden = Boolean(terms.length);
-    themeStatus.textContent = terms.length ? '' : 'No distinctive terms in the supplied titles and abstracts.';
-    if (announce) themeAnnouncement.textContent = `Cluster ${cluster}. ${countText}. ${terms.join(', ')}`;
+    themeStatus.textContent = terms.length ? '' : 'No well-supported distinctive phrases in the supplied titles and abstracts.';
+    if (announce) themeAnnouncement.textContent = `Cluster ${cluster}. ${countText}. ${terms.slice(0, 3).map(term => term.text).join(', ')}`;
   } catch {
     if (version !== themeRenderVersion) return;
     themeStatus.textContent = 'Could not load terms. Re-select a cluster to retry, or open the audit below.';
