@@ -17,9 +17,18 @@
   <div class="summary-cards">
     <div class="summary-card"><strong>{{ candidate_count }}</strong><span>Eligible records</span></div>
     <div class="summary-card"><strong>{{ full_text_count }}</strong><span>Full texts ready</span></div>
-    <div class="summary-card"><strong>{{ manifest.extraction_rows or 0 }}</strong><span>Extracted records</span></div>
+    <div class="summary-card"><strong>{{ preflight.reusable if preflight else "—" }}</strong><span>Verified reusable extractions</span></div>
     <div class="summary-card"><strong>{{ manifest.extraction_model or 'Not run' }}</strong><span>Last model</span></div>
   </div>
+  {% if preflight_error %}<p class="notice" role="alert">Cannot verify the extraction checkpoint: {{ preflight_error }}</p>{% endif %}
+  {% if preflight %}
+  <p class="page-intro">For a full resume with {{ preview_model }} and {{ 'Include + Uncertain' if include_uncertain else 'Include only' }}:
+    <strong>{{ preflight.remaining }} need extraction</strong> ({{ preflight.new }} new, {{ preflight.changed }} changed);
+    {{ preflight.removed }} previously extracted records are no longer eligible. Changing these settings or turning off Resume changes what will be reused.</p>
+  {% endif %}
+  {% if not exports_current and (manifest.extraction_stale or manifest.files.ai_extraction_full_results or (preflight and preflight.reusable)) %}
+  <p class="notice">Previous extraction artifacts are kept, but publication exports are out of date. Run or resume extraction to refresh them. Only records with verified unchanged inputs are shown below.</p>
+  {% endif %}
   <p class="page-intro">Eligibility source: <strong>{{ decision_source_label }}</strong>. Each uploaded PDF is used for its record; records without a PDF fall back to the stored abstract and are marked accordingly in the output.</p>
 </section>
 
@@ -57,7 +66,7 @@
 </section>
 {% endif %}
 
-<details class="card stack extraction-run" {% if source_ready and not manifest.files.ai_extraction_full_results %}open{% endif %}>
+<details class="card stack extraction-run" {% if source_ready and not exports_current %}open{% endif %}>
   <summary><strong>Run structured extraction</strong></summary>
   {% if source_ready %}
   <form method="post" class="stack">
@@ -76,7 +85,7 @@
         </select>
       </label>
       <label>Run scope
-        <select name="scope"><option value="test">Test sample first</option><option value="full">Full eligible set</option></select>
+        <select name="scope"><option value="test" {% if manifest.extraction_last_scope != "full" %}selected{% endif %}>Test sample first</option><option value="full" {% if manifest.extraction_last_scope == "full" %}selected{% endif %}>Full eligible set</option></select>
       </label>
       <label>Test records <input type="number" name="test_limit" min="1" max="25" value="{{ [candidate_count, 5] | min if candidate_count else 5 }}"></label>
     </div>
@@ -87,7 +96,7 @@
   {% else %}<p class="page-intro">Complete screening before starting extraction.</p>{% endif %}
 </details>
 
-{% if manifest.files.ai_extraction_full_results %}
+{% if exports_current %}
 <section class="card stack">
   <h2>Extraction exports</h2>
   <div class="form-actions">

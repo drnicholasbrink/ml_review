@@ -338,26 +338,24 @@ def test_extraction_route_runs_a_resumable_test_and_exposes_exports(tmp_path: Pa
     manifest["files"]["ai_screening_full_results"] = "ai_screening_full_results.csv"
     save_manifest(project_path, manifest)
 
-    def fake_extract(_source, _criteria, output, **_kwargs):
-        result = screened.iloc[[0]].copy()
-        result["extraction_record_key"] = "recordid:one"
-        result["country"] = "South Africa"
-        result["study_design"] = "cohort"
-        result["sample_size"] = "1,000"
-        result["extraction_confidence"] = "medium"
-        result["data_completeness"] = "partial"
-        result["key_finding_summary"] = "Heat exposure was associated with miscarriage."
-        result["effect_estimates"] = '[{"estimate_type":"odds ratio","value":"1.20"}]'
-        result["notes"] = "Validate against full text."
-        result["extraction_json"] = '{"population_description":"Pregnant participants","location":{"country":"South Africa"}}'
-        result["extraction_model"] = "gpt-5.6-luna"
-        result["extraction_timestamp"] = "2026-07-21T00:00:00+00:00"
-        result["text_source"] = "abstract"
-        result.to_csv(output, index=False)
-        return result, 1
+    from ml_review_app.services.extraction_service import DataExtraction, EffectEstimate, GeographicLocation
+
+    extracted = []
+
+    def fake_extract(title, *_args, full_text_pdf=None, **_kwargs):
+        extracted.append((title, full_text_pdf.name if full_text_pdf else None))
+        return DataExtraction(
+            population_description="Pregnant participants",
+            location=GeographicLocation(country="South Africa"),
+            study_design="cohort", sample_size="1,000",
+            extraction_confidence="medium", data_completeness="partial",
+            key_finding_summary="Heat exposure was associated with miscarriage.",
+            effect_estimates=[EffectEstimate(estimate_type="odds ratio", value="1.20")],
+            notes="Validate against full text.",
+        )
 
     monkeypatch.setenv("OPENAI_API_KEY", "test-key")
-    monkeypatch.setattr("ml_review_app.blueprints.extraction.extract_csv", fake_extract)
+    monkeypatch.setattr("ml_review_app.services.extraction_service.extract_record", fake_extract)
     page = client.get(f"/projects/{project_id}/extraction")
     assert page.status_code == 200
     assert b"1</strong><span>Eligible records" in page.data
@@ -384,6 +382,44 @@ def test_extraction_route_runs_a_resumable_test_and_exposes_exports(tmp_path: Pa
         assert "artifacts/effect_estimates.csv" in names
         audit = json.loads(archive.read("audit_manifest.json"))
         assert audit["extraction_model"] == "gpt-5.6-luna"
+
+    # Another eligible record must not hide the existing result or rerun it.
+    screened["record_key"] = ["", "a" * 24]
+    screened["ai_decision"] = ["include", "uncertain"]
+    screened.to_csv(project_path / "ai_screening_full_results.csv", index=False)
+    filename = "a" * 24 + ".pdf"
+    attached = client.post(
+        f"/projects/{project_id}/full-text/{'a' * 24}/upload",
+        data={"return_to": "extraction", "full_text_pdf": (BytesIO(b"%PDF-1.4 synthetic evidence"), "paper.pdf")},
+    )
+    assert attached.status_code == 302
+    manifest = load_manifest(project_path)
+    assert manifest["extraction_stale"]
+    assert manifest["extraction_rows"] == 1
+    assert manifest["files"]["effect_estimates"] == "effect_estimates.csv"
+    checkpoint = project_path / "ai_extraction_full_results.csv"
+    old_checkpoint = checkpoint.read_bytes()
+    stale = client.get(f"/projects/{project_id}/extraction")
+    assert b"1</strong><span>Verified reusable extractions" in stale.data
+    assert b"publication exports are out of date" in stale.data
+    assert b"Validate against full text" in stale.data
+    assert checkpoint.read_bytes() == old_checkpoint
+    assert extracted == [("Included study", None)]
+    assert client.get(f"/projects/{project_id}/exports/effect_estimates.csv").status_code == 404
+    bundle = client.get(f"/projects/{project_id}/exports/publication-bundle.zip")
+    with zipfile.ZipFile(BytesIO(bundle.data)) as archive:
+        assert "artifacts/effect_estimates.csv" not in archive.namelist()
+        assert json.loads(archive.read("audit_manifest.json"))["extraction_stale"]
+
+    response = client.post(
+        f"/projects/{project_id}/extraction",
+        data={"model": "gpt-5.6-luna", "scope": "full", "include_uncertain": "on", "resume": "on"},
+    )
+    assert response.status_code == 302
+    completed = client.get(response.headers["Location"])
+    assert b"2</strong><span>Verified reusable extractions" in completed.data
+    assert b"Extraction exports" in completed.data
+    assert extracted == [("Included study", None), ("Excluded study", filename)]
 
 
 def test_human_review_workspace_links_full_text_upload_and_final_decision_audit(tmp_path: Path, monkeypatch):

@@ -413,6 +413,61 @@ def test_structured_extraction_resumes_and_writes_publication_exports(tmp_path: 
     assert len(pd.read_csv(tmp_path / "effect_estimates.csv")) == 3
 
 
+def test_extraction_preflight_is_read_only_and_shares_resume_hashes(tmp_path: Path, monkeypatch):
+    from ml_review_app.services.extraction_service import extraction_candidates, extraction_preflight
+
+    def fake_record(title, *_args, **_kwargs):
+        calls.append(title)
+        return DataExtraction(
+            population_description="Not reported", location=GeographicLocation(), study_design="cohort",
+            key_finding_summary="Fixture", data_completeness="partial", extraction_confidence="medium",
+        )
+
+    calls = []
+    monkeypatch.setattr("ml_review_app.services.extraction_service.extract_record", fake_record)
+    source = tmp_path / "screening.csv"
+    output = tmp_path / "checkpoint.csv"
+    pdf = tmp_path / "doc.pdf"
+    pdf.write_bytes(b"%PDF-1.4 original")
+    records = pd.DataFrame({
+        "record_key": ["same", "replace", "remove", "flip", "add"],
+        "Title": ["Same", "Replace PDF", "Remove PDF", "Change decision", "Add Include"],
+        "Abstract": ["Abstract"] * 5,
+        "ai_decision": ["include", "include", "include", "include", "exclude"],
+    })
+    records.to_csv(source, index=False)
+    model = "gpt-5.6-luna"
+    criteria = "Include eligible studies."
+    pdf_sources = {"replace": pdf, "remove": pdf}
+    extract_csv(source, criteria, output, api_key="dummy", model=model, full_text_files=pdf_sources)
+    assert calls == ["Same", "Replace PDF", "Remove PDF", "Change decision"]
+    initial = output.read_bytes()
+
+    # Reordering doesn't break stable keys. Attachment changes affect only their own records.
+    records["final_decision"] = ["include", "include", "include", "exclude", "include"]
+    records.iloc[::-1].to_csv(source, index=False)
+    pdf.write_bytes(b"%PDF-1.4 changed")
+    pdf_sources.pop("remove")
+    candidates = extraction_candidates(pd.read_csv(source), include_uncertain=False)
+    _, verified, counts = extraction_preflight(candidates, criteria, output, model=model, full_text_files=pdf_sources)
+    assert counts == {"reusable": 1, "new": 1, "changed": 2, "removed": 1, "remaining": 3}
+    assert verified["extraction_record_key"].tolist() == ["same"]
+    for changed_model, changed_criteria in [(model, "Different criteria"), ("gpt-5.6-sol", criteria)]:
+        _, _, delta = extraction_preflight(
+            candidates, changed_criteria, output, model=changed_model, full_text_files=pdf_sources,
+        )
+        assert delta["reusable"] == 0
+        assert delta["changed"] == 3
+    assert output.read_bytes() == initial
+    assert len(calls) == 4
+
+    extract_csv(source, criteria, output, api_key="dummy", model=model, full_text_files=pdf_sources)
+    assert calls[4:] == ["Add Include", "Remove PDF", "Replace PDF"]
+    _, _, delta = extraction_preflight(candidates, criteria, output, model=model, full_text_files=pdf_sources)
+    assert delta["remaining"] == 0
+    assert delta["reusable"] == 4
+
+
 def test_import_mapping_normalize_and_profile(tmp_path: Path):
     source = tmp_path / "source.csv"
     pd.DataFrame(

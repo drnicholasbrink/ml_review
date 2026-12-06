@@ -48,7 +48,7 @@ def build_workflow_steps(project_path: Path, manifest: dict[str, Any]) -> list[d
             - int(manifest.get("abstract_auto_review_rows", 0)),
         )
     screening_attention = screening_ready and abstract_pending > 0
-    extraction_ready = file_ready("ai_extraction_full_results")
+    extraction_ready = file_ready("ai_extraction_full_results") and not manifest.get("extraction_stale")
 
     return [
         {

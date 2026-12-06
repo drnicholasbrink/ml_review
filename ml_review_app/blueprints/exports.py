@@ -9,7 +9,7 @@ import zipfile
 
 from flask import Blueprint, abort, current_app, send_file, send_from_directory
 
-from ..services.project_service import load_manifest, project_dir
+from ..services.project_service import EXTRACTION_FILE_KEYS, load_manifest, project_dir
 
 bp = Blueprint("exports", __name__, url_prefix="/projects/<project_id>/exports")
 
@@ -33,6 +33,8 @@ def publication_bundle(project_id: str):
     included: list[str] = []
     with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as archive:
         for key in PUBLICATION_FILE_KEYS:
+            if manifest.get("extraction_stale") and key in EXTRACTION_FILE_KEYS:
+                continue
             filename = manifest.get("files", {}).get(key)
             source = path / filename if filename else None
             try:
@@ -64,7 +66,8 @@ def publication_bundle(project_id: str):
             "full_text_review_pending_rows": manifest.get("full_text_review_pending_rows", 0),
             "full_text_screening_decision_counts": manifest.get("full_text_screening_decision_counts"),
             "extraction_model": manifest.get("extraction_model"),
-            "extraction_rows": manifest.get("extraction_rows"),
+            "extraction_rows": None if manifest.get("extraction_stale") else manifest.get("extraction_rows"),
+            "extraction_stale": bool(manifest.get("extraction_stale")),
             "included_file_keys": included,
         }
         archive.writestr("audit_manifest.json", json.dumps(audit_manifest, indent=2, sort_keys=True) + "\n")
@@ -87,6 +90,8 @@ def publication_bundle(project_id: str):
 def download(project_id: str, filename: str):
     path = project_dir(current_app.config["RUNTIME_DIR"], project_id)
     manifest = load_manifest(path)
-    if filename not in set(manifest.get("files", {}).values()):
+    files = manifest.get("files", {})
+    if filename not in {value for key, value in files.items()
+                        if not (manifest.get("extraction_stale") and key in EXTRACTION_FILE_KEYS)}:
         abort(404)
     return send_from_directory(path, filename, as_attachment=True)

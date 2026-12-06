@@ -10,7 +10,7 @@ import pandas as pd
 from flask import Blueprint, current_app, redirect, render_template, request, url_for
 
 from ..services.credential_service import credential_available, resolve_api_key
-from ..services.extraction_service import extract_csv, extraction_candidates, write_extraction_exports
+from ..services.extraction_service import extract_csv, extraction_candidates, extraction_preflight, write_extraction_exports
 from ..services.full_text_service import full_text_path
 from ..services.project_service import load_manifest, project_dir, save_manifest
 from ..services.validation_service import parse_bounded_int, validate_text
@@ -74,6 +74,15 @@ def _preview_rows(frame: pd.DataFrame, project_path, manifest: dict) -> list[dic
     return _attach_record_context(preview.fillna("").to_dict(orient="records"), project_path, manifest)
 
 
+def _pdf_sources(candidates: pd.DataFrame, project_path, manifest: dict) -> dict:
+    return {
+        key: source
+        for key in candidates["record_key"].astype(str)
+        if re.fullmatch(r"[a-f0-9]{24}", key)
+        and (source := full_text_path(project_path, manifest, key)) is not None
+    }
+
+
 @bp.route("", methods=["GET", "POST"])
 def extraction(project_id: str):
     path = project_dir(current_app.config["RUNTIME_DIR"], project_id)
@@ -93,14 +102,17 @@ def extraction(project_id: str):
     screening_path = path / screening_name if screening_name else None
     source_ready = bool(screening_path and screening_path.is_file())
     criteria_path = path / "inclusion_criteria.txt"
-    criteria = criteria_path.read_text() if criteria_path.is_file() else ""
+    criteria = criteria_path.read_text().strip() if criteria_path.is_file() else ""
     fallback_available = credential_available("OPENAI_API_KEY")
     error = None
     rows = None
     candidate_count = 0
     candidate_rows = []
     full_text_count = 0
-    full_text_files = {}
+    output_path = path / "ai_extraction_full_results.csv"
+    preview_model = manifest.get("extraction_model") or "gpt-5.6-luna"
+    preflight = None
+    preflight_error = None
     include_uncertain = bool(manifest.get("extraction_include_uncertain", False))
 
     if source_ready:
@@ -108,13 +120,18 @@ def extraction(project_id: str):
             candidate_frame = extraction_candidates(pd.read_csv(screening_path), include_uncertain=include_uncertain)
             candidate_count = len(candidate_frame)
             candidate_rows = _candidate_rows(candidate_frame, path, manifest)
-            for record_key in candidate_frame["record_key"].astype(str):
-                source = full_text_path(path, manifest, record_key)
-                if source is not None:
-                    full_text_files[record_key] = source
+            full_text_files = _pdf_sources(candidate_frame, path, manifest)
             full_text_count = len(full_text_files)
-        except ValueError:
-            candidate_count = 0
+            if output_path.is_file():
+                _, verified, preflight = extraction_preflight(
+                    candidate_frame, criteria, output_path, model=preview_model,
+                    full_text_files=full_text_files,
+                )
+                rows = _preview_rows(verified, path, manifest) if not verified.empty else []
+            else:
+                preflight = dict(reusable=0, new=candidate_count, changed=0, removed=0, remaining=candidate_count)
+        except (OSError, ValueError) as exc:
+            preflight_error = str(exc)
 
     if request.method == "POST":
         try:
@@ -147,11 +164,20 @@ def extraction(project_id: str):
                 default=5,
             )
             include_uncertain = request.form.get("include_uncertain") == "on"
-            output_path = path / "ai_extraction_full_results.csv"
             limit = test_limit if scope == "test" else None
             resume = request.form.get("resume") == "on"
 
             def run_extraction(progress):
+                run_manifest = load_manifest(path)
+                input_revision = run_manifest.get("extraction_input_revision")
+                run_manifest["extraction_stale"] = True
+                # Persist selected settings so even a failed or interrupted run resumes as selected.
+                run_manifest["extraction_model"] = model
+                run_manifest["extraction_include_uncertain"] = include_uncertain
+                run_manifest["extraction_last_scope"] = scope
+                save_manifest(path, run_manifest)
+                run_candidates = extraction_candidates(pd.read_csv(screening_path), include_uncertain=include_uncertain)
+                full_text_files = _pdf_sources(run_candidates, path, run_manifest)
                 result, total_candidates = extract_csv(
                     screening_path,
                     criteria,
@@ -172,9 +198,8 @@ def extraction(project_id: str):
                 updated_manifest["extraction_candidate_rows"] = total_candidates
                 updated_manifest["extraction_confidence_counts"] = result["extraction_confidence"].value_counts().to_dict()
                 updated_manifest["extraction_completeness_counts"] = result["data_completeness"].value_counts().to_dict()
-                updated_manifest["extraction_model"] = model
-                updated_manifest["extraction_include_uncertain"] = include_uncertain
-                updated_manifest["extraction_last_scope"] = scope
+                if len(result) == total_candidates and updated_manifest.get("extraction_input_revision") == input_revision:
+                    updated_manifest.pop("extraction_stale", None)
                 updated_manifest["openai_key_source"] = key_source
                 save_manifest(path, updated_manifest)
 
@@ -190,10 +215,6 @@ def extraction(project_id: str):
         except (ValueError, json.JSONDecodeError) as exc:
             error = str(exc)
 
-    if rows is None:
-        output_name = manifest.get("files", {}).get("ai_extraction_full_results")
-        if output_name and (path / output_name).is_file():
-            rows = _preview_rows(pd.read_csv(path / output_name), path, manifest)
     return render_template(
         "extraction.html",
         manifest=manifest,
@@ -206,5 +227,12 @@ def extraction(project_id: str):
         include_uncertain=include_uncertain,
         decision_source_label=decision_source_label,
         rows=rows,
+        preflight=preflight,
+        preflight_error=preflight_error,
+        preview_model=preview_model,
+        exports_current=bool(
+            files.get("ai_extraction_full_results") and not manifest.get("extraction_stale")
+            and preflight and not preflight["remaining"] and not preflight["removed"]
+        ),
         error=error,
     ), 400 if error else 200
