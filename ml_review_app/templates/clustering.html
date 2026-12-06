@@ -77,12 +77,21 @@
     <p id="map-outcome-count" class="page-intro">Showing {{ map_stats.shown }} of {{ map_stats.total }} plotted records. {{ map_stats.source }}.</p>
     {% if rows is not none and not rows %}<p class="notice">No plotted records match this outcome.</p>{% endif %}
     {% if rows %}<div class="cluster-map-layer-control">
-      <label><input id="cluster-map-labels" type="checkbox" aria-controls="cluster-map-label-layer"> Show themes on the map</label>
+      <div class="cluster-theme-tabs" role="group" aria-label="Map view">
+        <button id="cluster-map-points" type="button" aria-pressed="true" aria-controls="scatter">Study points</button>
+        <button id="cluster-map-cloud" type="button" aria-pressed="false" aria-controls="cluster-spatial-cloud">Map word cloud</button>
+      </div>
+      <label id="cluster-map-label-control"><input id="cluster-map-labels" type="checkbox" aria-controls="cluster-map-label-layer"> Show themes on the map</label>
+      <label id="cluster-map-cloud-controls" hidden>Up to
+        <select id="cluster-map-cloud-limit"><option value="2">2</option><option value="4" selected>4</option><option value="6">6</option></select> words per cluster
+      </label>
       <span id="cluster-map-label-status" class="page-intro" role="status" hidden></span>
     </div>{% endif %}
+    <p id="cluster-map-cloud-help" class="page-intro cluster-spatial-help" hidden>Words sit near their cluster on the t-SNE map. Bigger words occur in more papers within that cluster. Select a word to inspect its cluster.</p>
     <div class="cluster-scatter-shell">
       <div id="scatter" aria-describedby="cluster-map-alternative"{% if not rows %} hidden{% endif %}></div>
       <div id="cluster-map-label-layer" class="cluster-map-label-layer" aria-hidden="true" hidden></div>
+      <div id="cluster-spatial-cloud" class="cluster-map-label-layer cluster-spatial-cloud" role="group" aria-label="Themes positioned by t-SNE cluster" hidden></div>
     </div>
     <p id="cluster-map-alternative" class="visually-hidden">Use the Cluster selector to inspect themes without the Plotly map.</p>
   </div>
@@ -252,6 +261,9 @@ const scatterLayout = responsiveLayout({
   yaxis: {title:'t-SNE 2', zeroline:false, gridcolor:'#edf0f5', range:{{ map_stats.y_range|tojson }}},
   margin: {t:22, l:56, b:53, r:20},
 });
+const clusterColorMin = {{ map_stats.color_min|tojson }};
+const clusterColorMax = {{ map_stats.color_max|tojson }};
+let mapView = 'points';
 const pointsWithCounts = points => points.map(row => [row.PointID, row.Cluster, clusterCounts.get(String(row.Cluster)), outcomeLabels[row.Outcome]]);
 
 function highlightTrace(points, name, color, symbol) {
@@ -282,13 +294,13 @@ function renderScatter(keywordPointIds = [], studyPointIds = []) {
     x: rows.map(row => row.TSNE_1), y: rows.map(row => row.TSNE_2),
     text: rows.map(row => row.Title || row.RecordID), customdata: pointsWithCounts(rows),
     mode: 'markers', type: rows.length <= 2000 ? 'scatter' : 'scattergl', name: 'All records', showlegend: false,
-    marker: {color: rows.map(row => row.Cluster), colorscale: 'Viridis', cmin: {{ map_stats.color_min|tojson }}, cmax: {{ map_stats.color_max|tojson }}, size: 10, opacity: searchActive ? 0.2 : (pinnedCluster === null ? 0.78 : 0.20)},
+    marker: {color: rows.map(row => row.Cluster), colorscale: 'Viridis', cmin: clusterColorMin, cmax: clusterColorMax, size: mapView === 'cloud' ? 6 : 10, opacity: mapView === 'cloud' ? 0.14 : (searchActive ? 0.2 : (pinnedCluster === null ? 0.78 : 0.20))},
     hovertemplate: '%{text}<br>Cluster %{customdata[1]} · %{customdata[2]} plotted records<br>%{customdata[3]}<extra></extra>'
   };
   const keywordRows = rows.filter(row => keywordIds.has(String(row.PointID)));
   const studyRows = rows.filter(row => studyIds.has(String(row.PointID)));
   const traces = [baseTrace];
-  if (pinnedCluster !== null) {
+  if (mapView === 'points' && pinnedCluster !== null) {
     const pinned = rows.filter(row => String(row.Cluster) === pinnedCluster);
     traces.push({
       ...highlightTrace(pinned, 'Pinned cluster', '#1d3763', 'circle-open'),
@@ -301,7 +313,7 @@ function renderScatter(keywordPointIds = [], studyPointIds = []) {
     highlightTrace(keywordRows, 'Keyword match', '#ea580c', 'diamond'),
     highlightTrace(studyRows, 'Study match', '#7c3aed', 'star'),
   );
-  return Plotly.react(scatter, traces, scatterLayout, plotConfig);
+  return Plotly.react(scatter, traces, {...scatterLayout, height: mapView === 'cloud' ? 565 : 450}, plotConfig);
 }
 
 async function loadPointDetails(pointId) {
@@ -346,6 +358,10 @@ const themePaper = document.getElementById('cluster-theme-paper');
 const mapLabelsToggle = document.getElementById('cluster-map-labels');
 const mapLabelLayer = document.getElementById('cluster-map-label-layer');
 const mapLabelStatus = document.getElementById('cluster-map-label-status');
+const spatialCloud = document.getElementById('cluster-spatial-cloud');
+const mapPointsButton = document.getElementById('cluster-map-points');
+const mapCloudButton = document.getElementById('cluster-map-cloud');
+const mapCloudLimit = document.getElementById('cluster-map-cloud-limit');
 let themeView = 'list';
 let mapLabelFrame = null;
 let representativePointId = null;
@@ -414,12 +430,117 @@ function queueMapLabels() {
   });
 }
 
+function mapThemeLayerActive() {
+  return mapView === 'cloud' || mapLabelsToggle.checked;
+}
+
+function nearestClusterPoint(point) {
+  const cx = point.x / point.n, cy = point.y / point.n;
+  const distance = ([sx, sy]) => (sx - cx) ** 2 + (sy - cy) ** 2;
+  return point.points.reduce((near, next) => distance(next) < distance(near) ? next : near);
+}
+
+function clusterInk(cluster) {
+  // Familiar Viridis hue, darkened so even the palest cluster is legible as text.
+  const ramp = [[68,1,84],[59,82,139],[33,145,140],[94,201,98],[253,231,37]];
+  const value = Math.max(0, Math.min(4, 4 * (Number(cluster) - clusterColorMin) / (clusterColorMax - clusterColorMin || 1)));
+  const index = Math.min(3, Math.floor(value)), fraction = value - index;
+  const rgb = ramp[index].map((c, i) => Math.round((c + fraction * (ramp[index + 1][i] - c)) * .60));
+  return `rgb(${rgb.join(',')})`;
+}
+
+function placeCloudWord(anchor, size, bounds, occupied, radius, phase) {
+  const [px, py] = anchor, [width, height] = size;
+  const {left, right, top, bottom} = bounds;
+  if (width + 10 > right - left || height + 8 > bottom - top) return null;
+  // Deterministic near-to-far search. A finite radius keeps a phrase in its cluster's neighbourhood.
+  for (let distance = 0; distance <= radius; distance += 8) {
+    const steps = distance ? Math.max(8, Math.ceil(distance / 2)) : 1;
+    for (let index = 0; index < steps; index++) {
+      const angle = phase + index * 2 * Math.PI / steps;
+      const a = Math.round(Math.max(left + 5, Math.min(right - width - 5, px + distance * Math.cos(angle) - width / 2)));
+      const b = Math.round(Math.max(top + 4, Math.min(bottom - height - 4, py + distance * Math.sin(angle) - height / 2)));
+      const box = {a, b, c:a + width, d:b + height};
+      if (!occupied.some(o => box.a < o.c + 5 && box.c + 5 > o.a && box.b < o.d + 4 && box.d + 4 > o.b)) return box;
+    }
+  }
+  return null;
+}
+
+function markCloudSelection() {
+  spatialCloud.querySelectorAll('button').forEach(word => {
+    word.setAttribute('aria-pressed', String(word.dataset.cluster === pinnedCluster));
+  });
+}
+
+function drawSpatialCloud(candidates, themes, bounds) {
+  const savedFocus = spatialCloud.contains(document.activeElement) ? document.activeElement.dataset.cluster : null;
+  spatialCloud.replaceChildren();
+  spatialCloud.hidden = false;
+  const limit = Number(mapCloudLimit.value);
+  const clusters = candidates.map(([cluster, point]) => {
+    const group = themes[cluster];
+    if (group?.record_count !== clusterCounts.get(cluster)) return null;
+    const terms = group.phrases.slice(0, limit);
+    return {cluster, anchor: nearestClusterPoint(point), terms, size: group.record_count};
+  }).filter(Boolean).sort((a, b) => a.size - b.size || Number(a.cluster) - Number(b.cluster));
+  const occupied = [], shown = new Map();
+  // Give every cluster a place before adding extra words to the large clusters.
+  for (let rank = 0; rank < limit; rank++) {
+    for (const group of clusters) {
+      if (rank && !shown.has(group.cluster)) continue;
+      const term = group.terms[rank];
+      if (rank && !term) continue;
+      const word = document.createElement('button');
+      const label = term?.text ?? `Cluster ${group.cluster}`;
+      word.type = 'button';
+      word.className = 'cluster-spatial-word' + (term ? '' : ' cluster-spatial-fallback');
+      word.dataset.cluster = group.cluster;
+      word.textContent = label;
+      word.title = `Cluster ${group.cluster} · ${group.size} ${group.size === 1 ? 'paper' : 'papers'}`;
+      word.setAttribute('aria-label', `${label}, cluster ${group.cluster}`);
+      word.tabIndex = shown.has(group.cluster) ? -1 : 0;
+      word.style.setProperty('--cluster-ink', clusterInk(group.cluster));
+      const prevalence = (term?.record_count || 0) / group.size;
+      word.style.fontSize = `${Math.round(11 + 14 * Math.sqrt(prevalence))}px`;
+      spatialCloud.append(word);
+      const phase = Number(group.cluster) * 0.83 + rank * 2.4;
+      const place = radius => placeCloudWord(group.anchor, [word.offsetWidth, word.offsetHeight], bounds, occupied, radius, phase);
+      let box = place(rank ? 70 : 88);
+      if (!box && !rank) {
+        word.style.fontSize = '12px';
+        box = place(104);
+      }
+      if (!box) {
+        word.remove();
+        continue;
+      }
+      word.style.left = `${box.a}px`;
+      word.style.top = `${box.b}px`;
+      word.addEventListener('click', () => {
+        pinCluster(group.cluster);
+        const panel = document.getElementById('cluster-inspector');
+        const bounds = panel.getBoundingClientRect();
+        if (bounds.top + 140 > window.innerHeight) {
+          panel.scrollIntoView({behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start'});
+        }
+      });
+      occupied.push(box);
+      if (!shown.has(group.cluster)) shown.set(group.cluster, word);
+    }
+  }
+  markCloudSelection();
+  if (savedFocus !== null) shown.get(savedFocus)?.focus({preventScroll: true});
+  return shown.size;
+}
+
 async function drawMapLabels() {
-  if (!mapLabelsToggle.checked) return;
+  if (!mapThemeLayerActive()) return;
   const version = ++mapLabelVersion;
+  const mode = mapView;
   try {
     const themes = await fetchClusterLabels();
-    if (version !== mapLabelVersion || !mapLabelsToggle.checked) return;
+    if (version !== mapLabelVersion || !mapThemeLayerActive() || mode !== mapView) return;
     const layout = scatter._fullLayout;
     if (!layout?.xaxis?.d2p || !layout?.yaxis?.d2p) return;
     const x = layout.xaxis, y = layout.yaxis;
@@ -436,6 +557,13 @@ async function drawMapLabels() {
     }
     const candidates = [...visible.entries()].sort(([a, av], [b, bv]) =>
       Number(b === pinnedCluster) - Number(a === pinnedCluster) || bv.n - av.n || Number(a) - Number(b));
+    if (mode === 'cloud') {
+      const shown = drawSpatialCloud(candidates, themes, {left, right, top, bottom});
+      mapLabelStatus.textContent = `${shown} of ${visible.size} clusters shown in this view`
+        + (shown < visible.size ? ' · Zoom in for more room.' : '');
+      mapLabelStatus.hidden = false;
+      return;
+    }
     mapLabelLayer.replaceChildren();
     mapLabelLayer.hidden = false;
     const occupied = [];
@@ -453,9 +581,7 @@ async function drawMapLabels() {
       label.textContent = phrases.map(phrase => phrase.text).join(' · ');
       mapLabelLayer.append(label);
       const width = label.offsetWidth, height = label.offsetHeight;
-      const cx = point.x / point.n, cy = point.y / point.n;
-      const distance = ([sx, sy]) => (sx - cx) ** 2 + (sy - cy) ** 2;
-      const [px, py] = point.points.reduce((near, next) => distance(next) < distance(near) ? next : near);
+      const [px, py] = nearestClusterPoint(point);
       const offsets = [[0, -14], [0, 20], [28, 0], [-28, 0]];
       let placed = false;
       for (const [dx, dy] of offsets) {
@@ -477,13 +603,36 @@ async function drawMapLabels() {
     mapLabelStatus.textContent = occupied.length ? '' : 'No room for labels at this zoom.';
     mapLabelStatus.hidden = Boolean(occupied.length);
   } catch {
-    if (version !== mapLabelVersion || !mapLabelsToggle.checked) return;
+    if (version !== mapLabelVersion || !mapThemeLayerActive() || mode !== mapView) return;
     mapLabelLayer.hidden = true;
-    mapLabelStatus.textContent = 'Could not load map labels. Turn them off and on to retry.';
+    spatialCloud.hidden = true;
+    mapLabelStatus.textContent = 'Could not load map themes. Switch map views to retry.';
     mapLabelStatus.hidden = false;
   }
 }
 let mapLabelVersion = 0;
+function setMapView(view) {
+  if (mapView === view) return;
+  mapView = view;
+  const cloud = view === 'cloud';
+  document.getElementById('cluster-map').classList.toggle('cluster-map-cloud-view', cloud);
+  mapLabelVersion += 1;
+  mapPointsButton.setAttribute('aria-pressed', String(!cloud));
+  mapCloudButton.setAttribute('aria-pressed', String(cloud));
+  document.getElementById('cluster-map-label-control').hidden = cloud;
+  document.getElementById('cluster-map-cloud-controls').hidden = !cloud;
+  document.getElementById('cluster-map-cloud-help').hidden = !cloud;
+  mapLabelLayer.hidden = true;
+  mapLabelLayer.replaceChildren();
+  spatialCloud.hidden = true;
+  spatialCloud.replaceChildren();
+  mapLabelStatus.hidden = !cloud;
+  if (cloud) mapLabelStatus.textContent = 'Loading map themes…';
+  renderScatter(lastKeywordIds, lastStudyIds).then(queueMapLabels);
+}
+mapPointsButton.addEventListener('click', () => setMapView('points'));
+mapCloudButton.addEventListener('click', () => setMapView('cloud'));
+mapCloudLimit.addEventListener('change', queueMapLabels);
 mapLabelsToggle.addEventListener('change', () => {
   if (mapLabelsToggle.checked) queueMapLabels();
   else {
@@ -551,7 +700,8 @@ function pinCluster(cluster) {
   pinnedCluster = cluster;
   clusterSelect.value = cluster ?? '';
   showClusterTheme(cluster ?? hoveredCluster, {announce: true, force: true});
-  if (changed) renderScatter(lastKeywordIds, lastStudyIds).then(queueMapLabels);
+  if (changed && mapView === 'points') renderScatter(lastKeywordIds, lastStudyIds).then(queueMapLabels);
+  if (changed && mapView === 'cloud') markCloudSelection();
 }
 clusterSelect.addEventListener('change', () => pinCluster(clusterSelect.value || null));
 
@@ -559,6 +709,7 @@ renderScatter().then(() => {
   scatter.on('plotly_relayout', queueMapLabels);
   scatter.on('plotly_afterplot', queueMapLabels);
   scatter.on('plotly_hover', event => {
+    if (mapView === 'cloud') return;
     const point = event.points[0];
     if (!Array.isArray(point?.customdata)) return;
     hoveredCluster = String(point.customdata[1]);

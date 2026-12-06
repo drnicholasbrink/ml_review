@@ -180,6 +180,15 @@ th { color: #3a3a3c; font-size: .76rem; font-weight: 650; letter-spacing: .01em;
 .cluster-scatter-shell { position: relative; min-width: 0; }
 .cluster-scatter-shell #scatter:not([hidden]) { min-height: 450px; }
 .cluster-map-label-layer { position: absolute; inset: 0; z-index: 2; pointer-events: none; overflow: hidden; }
+/* The map-wide cloud uses the whole map panel; the selected cluster remains available below. */
+.cluster-map-grid.cluster-map-cloud-view { grid-template-columns: minmax(0, 1fr); }
+.cluster-map-cloud-view .cluster-map-sidebar { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 270px), 1fr)); gap: 1rem; align-items: start; }
+.cluster-map-cloud-view .cluster-map-card, .cluster-map-cloud-view .cluster-map-sidebar .card { margin-bottom: 0; }
+.cluster-spatial-help { margin: .5rem 0 .2rem; font-size: .82rem; }
+.cluster-spatial-word { position: absolute; pointer-events: auto; width: max-content; max-width: min(14rem, 55%); overflow-wrap: anywhere; padding: .1rem .26rem; border: 0; border-radius: .25rem; background: transparent; color: var(--cluster-ink); text-shadow: 0 0 4px #fff, 0 0 2px #fff; box-shadow: none; font-weight: 700; line-height: 1.06; text-align: center; }
+.cluster-spatial-word[aria-pressed="true"] { background: #eef4fb; box-shadow: inset 0 -2px var(--cluster-ink); }
+.cluster-spatial-word:hover, .cluster-spatial-word:focus-visible { background: #fff; color: var(--cluster-ink); outline: 1px solid currentColor; z-index: 1; }
+.cluster-spatial-fallback { font-weight: 500; font-style: italic; }
 .cluster-map-theme-label { position: absolute; width: max-content; max-width: min(11rem, 36%); padding: .2rem .4rem; border: 1px solid #ccd8e3; border-radius: .4rem; color: #243f59; background: #ffffffec; box-shadow: 0 1px 2px #12213720; font-size: .74rem; font-weight: 680; line-height: 1.18; text-align: center; overflow-wrap: anywhere; }
 .cluster-map-theme-label.is-pinned { max-width: min(15rem, 48%); border-color: #4a6f90; color: #173954; background: #f6fbff; }
 .cluster-theme-paper { border: 0; background: none; color: #345b89; box-shadow: none; padding: .25rem 0; font-size: .78rem; font-weight: 530; text-align: left; line-height: 1.32; overflow-wrap: anywhere; }

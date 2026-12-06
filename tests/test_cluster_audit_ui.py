@@ -77,6 +77,10 @@ def test_audit_links_and_trace_do_not_mutate_project_or_call_model(tmp_path, mon
     assert b"About these themes" in page.data
     assert b'id="cluster-map-labels" type="checkbox" aria-controls="cluster-map-label-layer"' in page.data
     assert b'id="cluster-theme-limit"' in page.data
+    assert b'id="cluster-map-points" type="button" aria-pressed="true"' in page.data
+    assert b'id="cluster-map-cloud" type="button" aria-pressed="false"' in page.data
+    assert b'id="cluster-map-cloud-limit"' in page.data
+    assert b'aria-label="Themes positioned by t-SNE cluster" hidden' in page.data
     assert b"Example papers" not in page.data
     assert b"Find paper trail" in page.data
     labels = client.get(f"{uri}/labels/run_001")
