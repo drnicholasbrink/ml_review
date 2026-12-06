@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Cluster audit · ML Review{% endblock %}
 {% block content %}
-<p><a href="{{ url_for('clustering.clustering', project_id=project_id) }}">Back to clustering map</a></p>
+<p><a href="{{ url_for('clustering.clustering', project_id=project_id, outcome=return_outcome if audit_view == 'evidence' else 'all', _anchor='cluster-map') }}">Back to clustering map</a></p>
 {% if error %}<p class="notice" role="alert">{{ error }}</p>{% endif %}
 {% if audit_view == "trace" %}
 <h1>Paper trail</h1>
@@ -56,7 +56,7 @@
 {% endif %}
 {% else %}
 <h1>{{ run.run_id }} · Cluster {{ evidence.cluster }}</h1>
-<p class="page-intro">{{ evidence.size }} records in this saved K-means cluster. Opening it does not activate the run or change screening.</p>
+<p class="page-intro">{{ evidence.size }} records in this saved K-means cluster. The audit covers the whole cluster, regardless of the map’s outcome filter. Opening it does not activate the run or change screening.</p>
 <section class="card stack">
   <h2>Local cluster evidence</h2>
   {% if evidence.terms %}<p><strong>Distinctive terms:</strong> {{ evidence.terms | join(' · ') }}</p>
@@ -100,7 +100,7 @@
   {% else %}
   <p class="page-intro">One request to OpenAI ({{ model }}), which may incur a charge. It sends counts, terms and {{ evidence.coverage.examples }} short examples from this cluster, not the full cluster or embeddings. The evidence payload is capped at {{ input_max_bytes // 1000 }} KB and the response at {{ output_max_tokens }} tokens. The reply is saved for reuse and never changes screening.</p>
   {% if evidence.coverage.examples and not summary_blocked %}
-  <form method="post" action="{{ url_for('clustering.cluster_audit', project_id=project_id, run_id=run.run_id, cluster=evidence.cluster) }}" class="stack">
+  <form method="post" action="{{ url_for('clustering.cluster_audit', project_id=project_id, run_id=run.run_id, cluster=evidence.cluster, outcome=return_outcome) }}" class="stack">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     {% if not fallback_key %}<label>OpenAI API key <input name="openai_api_key" type="password" maxlength="512" autocomplete="off" required></label>
     {% endif %}

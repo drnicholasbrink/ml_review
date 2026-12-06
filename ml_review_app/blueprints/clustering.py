@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import numpy as np
 import pandas as pd
 from flask import Blueprint, abort, current_app, flash, jsonify, redirect, render_template, request, url_for
 from openai import OpenAIError
@@ -14,6 +15,7 @@ from ..services.cluster_summary_service import (
     get_cached_cluster_summary,
     summarize_cluster_evidence,
 )
+from ..services.clustering_outcome_service import OUTCOME_OPTIONS, read_outcomes
 from ..services.clustering_trace_service import trace_cluster_records
 from ..services.credential_service import credential_available, resolve_api_key
 from ..services.clustering_service import (
@@ -55,19 +57,62 @@ def _activate_in_manifest(path, manifest, run, *, invalidate: bool) -> None:
     save_manifest(path, manifest)
 
 
-def _view_data(path, manifest):
+_PLOT_COLUMNS = ["PointID", "TSNE_1", "TSNE_2", "Cluster", "Title", "RecordID"]
+_SEARCH_COLUMNS = {*_PLOT_COLUMNS, "Abstract", "PMID", "DOI"}
+
+
+def _requested_outcome():
+    outcome = request.args.get("outcome", "all")
+    if outcome not in OUTCOME_OPTIONS:
+        raise ValueError("Choose a valid screening outcome")
+    return outcome
+
+
+def _plot_frame(output):
+    frame = pd.read_csv(output, usecols=lambda c: c in _SEARCH_COLUMNS, dtype={"RecordID": str, "PointID": str, "PMID": str})
+    # Restrict the view denominator to records that can actually be plotted.
+    for axis in ("TSNE_1", "TSNE_2"):
+        frame[axis] = pd.to_numeric(frame[axis], errors="coerce")
+    return frame.loc[np.isfinite(frame["TSNE_1"]) & np.isfinite(frame["TSNE_2"]) & frame["PointID"].notna() & frame["Cluster"].notna()]
+
+
+def _scoped_frame(path, manifest, output, outcome):
+    all_points = _plot_frame(output).copy()
+    all_points["Outcome"], label = read_outcomes(path, manifest, all_points)
+    frame = all_points if outcome == "all" else all_points.loc[all_points["Outcome"].eq(outcome)]
+    return all_points, frame, label
+
+
+def _axis_extent(values):
+    low, high = float(values.min()), float(values.max())
+    padding = (high - low) * 0.05 if high > low else 1.0
+    return [low - padding, high + padding]
+
+
+def _view_data(path, manifest, outcome):
     state = load_clustering_state(path)
     active_run = get_run(state)
     rows = None
+    stats = {
+        "total": 0, "shown": 0, "color_min": 0, "color_max": 1,
+        "x_range": None, "y_range": None, "source": "No screening results available",
+    }
     cluster_summaries = []
-    if active_run and (path / active_run["output_file"]).exists():
-        df = pd.read_csv(path / active_run["output_file"])
-        rows = df[["PointID", "TSNE_1", "TSNE_2", "Cluster", "Title", "RecordID"]].fillna("").to_dict(orient="records")
+    if active_run and (path / active_run["output_file"]).is_file():
+        all_points, scope, label = _scoped_frame(path, manifest, path / active_run["output_file"], outcome)
+        rows = scope[[*_PLOT_COLUMNS, "Outcome"]].fillna("").to_dict(orient="records")
+        if not all_points.empty:
+            smallest, largest = int(all_points["Cluster"].min()), int(all_points["Cluster"].max())
+            stats.update(
+                total=len(all_points), shown=len(scope), color_min=smallest, color_max=max(largest, smallest + 1),
+                x_range=_axis_extent(all_points["TSNE_1"]), y_range=_axis_extent(all_points["TSNE_2"]),
+                source=label,
+            )
         cluster_summaries = [
             {"cluster": int(cluster), "size": int(size)}
-            for cluster, size in df.groupby("Cluster", sort=True).size().items()
+            for cluster, size in scope.groupby("Cluster", sort=True).size().items()
         ]
-    return state, active_run, state.get("draft"), rows, cluster_summaries
+    return state, active_run, state.get("draft"), rows, cluster_summaries, stats
 
 
 @bp.route("", methods=["GET", "POST"])
@@ -97,7 +142,11 @@ def clustering(project_id: str):
             )
         except ValueError as exc:
             error = str(exc)
-    state, active_run, draft, rows, cluster_summaries = _view_data(path, manifest)
+    try:
+        outcome = _requested_outcome()
+    except ValueError as exc:
+        outcome, error = "all", str(exc)
+    state, active_run, draft, rows, cluster_summaries, map_stats = _view_data(path, manifest, outcome)
     status_code = 400 if error else 200
     return render_template(
         "clustering.html",
@@ -107,7 +156,7 @@ def clustering(project_id: str):
         draft=draft,
         scores=active_run["elbow_scores"] if active_run else None,
         rows=rows,
-        cluster_summaries=cluster_summaries,
+        cluster_summaries=cluster_summaries, outcome=outcome, outcome_options=OUTCOME_OPTIONS, map_stats=map_stats,
         error=error,
     ), status_code
 
@@ -122,8 +171,10 @@ def search(project_id: str):
     if not output_path.exists():
         return jsonify({"error": "The active clustering run could not be found"}), 404
     try:
+        outcome = _requested_outcome()
+        _all_points, selected, _label = _scoped_frame(path, load_manifest(path), output_path, outcome)
         result = build_cluster_search(
-            pd.read_csv(output_path),
+            selected,
             run_id=active["run_id"],
             raw_keywords=request.args.get("keywords"),
             match_mode=request.args.get("mode", "any"),
@@ -131,7 +182,7 @@ def search(project_id: str):
         )
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
-    return jsonify(result)
+    return jsonify({**result, "outcome": outcome} if "outcome" in request.args else result)
 
 
 def _saved_run(project_id: str, run_id: str):
@@ -148,10 +199,14 @@ def _saved_run(project_id: str, run_id: str):
 @bp.get("/labels/<run_id>")
 def cluster_labels(project_id: str, run_id: str):
     """Compute local title/abstract labels for an explicit immutable run."""
-    _path, _run, output = _saved_run(project_id, run_id)
-    frame = pd.read_csv(output, usecols=lambda c: c in {"Cluster", "Title", "Abstract"})
-    labels = build_cluster_labels(frame)
-    return jsonify({"run_id": run_id, "labels": labels})
+    path, _run, output = _saved_run(project_id, run_id)
+    try:
+        outcome = _requested_outcome()
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    _all_points, selected, _label = _scoped_frame(path, load_manifest(path), output, outcome)
+    labels = build_cluster_labels(selected)
+    return jsonify({"run_id": run_id, "outcome": outcome, "labels": labels})
 
 
 @bp.get("/trace")
@@ -204,6 +259,7 @@ def cluster_audit(project_id: str, run_id: str, cluster: int):
                 summarize_cluster_evidence(path, run_id, evidence, model=model, api_key=api_key)
                 return redirect(url_for(
                     "clustering.cluster_audit", project_id=project_id, run_id=run_id, cluster=cluster,
+                    outcome=request.args.get("outcome") if request.args.get("outcome") in OUTCOME_OPTIONS else "all",
                 ), code=303)
             except (OpenAIError, OSError, ValueError):
                 # Provider errors and invalid model output must not expose credentials or excerpts.
@@ -211,6 +267,7 @@ def cluster_audit(project_id: str, run_id: str, cluster: int):
     return render_template(
         "clustering_audit.html", audit_view="evidence", project_id=project_id,
         run=run, evidence=evidence, summary=summary, error=error, model=model,
+        return_outcome=request.args.get("outcome") if request.args.get("outcome") in OUTCOME_OPTIONS else "all",
         summary_blocked=summary_blocked, input_max_bytes=INPUT_MAX_BYTES, output_max_tokens=OUTPUT_MAX_TOKENS,
         fallback_key=credential_available("OPENAI_API_KEY") if summary is None and not summary_blocked else False,
     ), status

@@ -142,3 +142,64 @@ def test_summary_is_csrf_protected_opt_in_and_cached(tmp_path, monkeypatch):
     sidecars = set(after) - set(before)
     assert all(p.parts[:2] == ("visualizations", "cluster_summaries") for p in sidecars)
     assert sum(p.suffix == ".json" for p in sidecars) == 1
+
+
+def test_screening_outcome_scopes_map_themes_and_search_without_changes(tmp_path):
+    client, uri, path = _workspace(tmp_path)
+    manifest_path = path / "manifest.json"
+    manifest = json.loads(manifest_path.read_text())
+    manifest["files"]["full_text_screening_results"] = "full_text_screening_results.csv"
+    manifest["files"]["ai_screening_full_results"] = "ai_screening_full_results.csv"
+    save_manifest(path, manifest)
+    pd.DataFrame([
+        {"PointID":"p1", "RecordID":"1", "final_decision":"include"},
+        {"PointID":"old-p3", "RecordID":"3", "final_decision":"uncertain"},
+        # This manually added screening record is not in the saved projection.
+        {"PointID":"new-p", "RecordID":"new", "final_decision":"include"},
+    ]).to_csv(path / "full_text_screening_results.csv", index=False)
+    pd.DataFrame([
+        {"PointID":"p1", "RecordID":"1", "ai_decision":"exclude"},
+    ]).to_csv(path / "ai_screening_full_results.csv", index=False)
+    before = _snapshot(path)
+
+    view = client.get(f"{uri}?outcome=include")
+    assert view.status_code == 200
+    assert b"Showing 1 of 2 plotted records. Staged screening outcomes." in view.data
+    assert b'<option value="include" selected>Included only</option>' in view.data
+    assert b'"Title": "Urban heat mortality"' in view.data
+    assert b'"Title": "Urban heat adaptation"' not in view.data
+    assert b"Continue to screening" not in view.data
+    labels = client.get(f"{uri}/labels/run_002?outcome=include")
+    assert labels.status_code == 200 and labels.json["outcome"] == "include"
+    assert labels.json["labels"].keys() == {"0"}
+    query = client.get(f"{uri}/search", query_string={"outcome":"include", "keywords":"urban"})
+    assert query.status_code == 200 and query.json["keyword_matched_point_ids"] == ["p1"]
+    assert query.json["clusters"][0]["size"] == 1
+    maybe = client.get(f"{uri}/search", query_string={"outcome":"uncertain", "keywords":"urban"})
+    assert maybe.json["keyword_matched_point_ids"] == ["p3"]  # unique RecordID fallback
+    assert b"No plotted records match this outcome." in client.get(f"{uri}?outcome=exclude").data
+    assert client.get(f"{uri}/labels/run_002?outcome=exclude").json["labels"] == {}
+    assert client.get(f"{uri}/search?outcome=excluded_typo").status_code == 400
+    audit = client.get(f"{uri}/audit/run_002/0?outcome=include")
+    assert b"2 records in this saved K-means cluster" in audit.data
+    assert b"audit covers the whole cluster" in audit.data
+    assert b"?outcome=include#cluster-map" in audit.data
+    assert _snapshot(path) == before
+
+
+def test_outcome_link_rejects_ambiguous_or_conflicting_identities(tmp_path):
+    from ml_review_app.services.clustering_outcome_service import read_outcomes
+
+    points = pd.DataFrame({
+        "PointID": ["a", "b", "c", "d", "e", "f"],
+        "RecordID": ["01", "duplicate", "duplicate", "conflict", "existing", ""],
+    })
+    pd.DataFrame([
+        {"PointID":"a", "RecordID":"01", "ai_decision":"include"},
+        {"PointID":"x", "RecordID":"duplicate", "ai_decision":"include"},
+        {"PointID":"d", "RecordID":"existing", "ai_decision":"include"},
+        {"PointID":"f", "RecordID":"", "ai_decision":""},
+    ]).to_csv(tmp_path / "ai.csv", index=False)
+    outcomes, basis = read_outcomes(tmp_path, {"files":{"ai_screening_full_results":"ai.csv"}}, points)
+    assert basis == "AI title/abstract outcomes"
+    assert outcomes.tolist() == ["include", "unscreened", "unscreened", "unscreened", "include", "unscreened"]
