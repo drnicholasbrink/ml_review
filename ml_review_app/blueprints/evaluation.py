@@ -9,6 +9,7 @@ from flask import Blueprint, current_app, redirect, render_template, request, ur
 
 from ..services.evaluation_service import (
     build_screening_evaluation,
+    build_staged_evaluation,
     compare_with_human,
     workflow_human_reference,
 )
@@ -21,23 +22,30 @@ bp = Blueprint("evaluation", __name__, url_prefix="/projects/<project_id>/evalua
 def _load_evaluation(path, manifest):
     screening_name = manifest.get("files", {}).get("ai_screening_full_results")
     if not screening_name or not (path / screening_name).exists():
-        return None, None
-    screening_df = pd.read_csv(path / screening_name)
-    return screening_df, build_screening_evaluation(screening_df)
+        return None
+    return pd.read_csv(path / screening_name)
 
 
 @bp.route("", methods=["GET", "POST"])
 def evaluation(project_id: str):
     path = project_dir(current_app.config["RUNTIME_DIR"], project_id)
     manifest = load_manifest(path)
-    screening_df, evaluation_data = _load_evaluation(path, manifest)
+    screening_df = _load_evaluation(path, manifest)
+    view = "ai" if request.args.get("stage") == "ai" or request.method == "POST" else "latest"
+    evaluation_data = build_screening_evaluation(screening_df) if screening_df is not None and not screening_df.empty else None
+    staged = None
     error = None
     workflow_reference = None
     files = manifest.get("files", {})
-    workflow_name = files.get("full_text_screening_results") or files.get("human_screening_reviewed_results")
-    if workflow_name and (path / workflow_name).is_file():
+    full_text_name = files.get("full_text_screening_results")
+    has_full_text_results = bool(full_text_name and (path / full_text_name).is_file())
+    workflow_name = full_text_name if has_full_text_results else files.get("human_screening_reviewed_results")
+    reviewed_df = pd.read_csv(path / workflow_name) if workflow_name and (path / workflow_name).is_file() else None
+    if evaluation_data is not None:
+        staged = build_staged_evaluation(screening_df, reviewed_df, has_full_text_results=has_full_text_results)
+    if reviewed_df is not None:
         try:
-            workflow_reference = workflow_human_reference(pd.read_csv(path / workflow_name))
+            workflow_reference = workflow_human_reference(reviewed_df)
         except ValueError:
             workflow_reference = None
 
@@ -99,7 +107,7 @@ def evaluation(project_id: str):
             manifest_files["human_evaluation_comparison"] = comparison_path.name
             manifest["human_evaluation"] = metrics
             save_manifest(path, manifest)
-            return redirect(url_for("evaluation.evaluation", project_id=project_id))
+            return redirect(url_for("evaluation.evaluation", project_id=project_id, stage="ai"))
         except (ValueError, pd.errors.ParserError, pd.errors.EmptyDataError, UnicodeDecodeError) as exc:
             error = str(exc)
 
@@ -112,6 +120,8 @@ def evaluation(project_id: str):
         "evaluation.html",
         manifest=manifest,
         evaluation=evaluation_data,
+        staged=staged,
+        view=view,
         metrics=metrics,
         comparison_rows=comparison_rows,
         workflow_reference_count=0 if workflow_reference is None else len(workflow_reference),

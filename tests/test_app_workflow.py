@@ -934,9 +934,20 @@ def test_csv_workflow_end_to_end(tmp_path: Path, monkeypatch):
     assert reviewed["final_decision_source"].eq("human").sum() == 1
     assert client.get(f"/projects/{project_id}/exports/human_screening_reviewed_results.csv").status_code == 200
 
-    evaluation = client.get(f"/projects/{project_id}/evaluation")
+    latest_evaluation = client.get(f"/projects/{project_id}/evaluation")
+    assert latest_evaluation.status_code == 200
+    assert b"Current screening decisions" in latest_evaluation.data
+    assert b"Outstanding review" in latest_evaluation.data
+    assert b"Screening funnel" in latest_evaluation.data
+    assert b'aria-label="Screening funnel source"' in latest_evaluation.data
+    assert b'<option value="latest" selected>' in latest_evaluation.data
+    assert b"AI screening diagnostics" in latest_evaluation.data
+    evaluation = client.get(f"/projects/{project_id}/evaluation?stage=ai")
     assert evaluation.status_code == 200
+    assert b"Initially flagged" in evaluation.data
+    assert b"Manual-review queue" not in evaluation.data
     assert b"Screening funnel" in evaluation.data
+    assert b'<option value="ai" selected>' in evaluation.data
     assert b'id="criteria-chart"' in evaluation.data
     assert b"Use workflow decisions" in evaluation.data
     assert b"1 explicit human decision available" in evaluation.data
@@ -968,7 +979,7 @@ def test_csv_workflow_end_to_end(tmp_path: Path, monkeypatch):
     )
     assert human_evaluation.status_code == 302
     assert load_manifest(project_path)["human_evaluation"]["reference_source"] == "upload"
-    evaluation_page = client.get(f"/projects/{project_id}/evaluation")
+    evaluation_page = client.get(f"/projects/{project_id}/evaluation?stage=ai")
     assert b"Human-reference metrics" in evaluation_page.data
     assert b"Download comparison CSV" in evaluation_page.data
 
@@ -1110,7 +1121,7 @@ def test_long_content_renders_in_responsive_containers_without_truncation(tmp_pa
     assert long_doi.encode() in screening_page.data
     assert b"Population" in screening_page.data
 
-    evaluation_page = client.get(f"/projects/{project_id}/evaluation")
+    evaluation_page = client.get(f"/projects/{project_id}/evaluation?stage=ai")
     assert evaluation_page.status_code == 200
     assert b'class="data-table comparison-table"' in evaluation_page.data
     assert long_title.encode() in evaluation_page.data

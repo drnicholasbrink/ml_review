@@ -74,6 +74,26 @@ def normalize_exclusion_category(category: object, reason: object) -> str:
     return "other"
 
 
+def _decision_points(df: pd.DataFrame, decisions: pd.Series, confidence: pd.Series) -> list[dict]:
+    tsne_points = []
+    if {"TSNE_1", "TSNE_2"}.issubset(df.columns):
+        for index, row in df.iterrows():
+            if pd.isna(row["TSNE_1"]) or pd.isna(row["TSNE_2"]):
+                continue
+            tsne_points.append(
+                {
+                    "x": float(row["TSNE_1"]),
+                    "y": float(row["TSNE_2"]),
+                    "title": "" if pd.isna(row.get("Title")) else str(row.get("Title", "")),
+                    "decision": decisions.loc[index],
+                    "confidence": confidence.loc[index],
+                    "record_id": "" if pd.isna(row.get("RecordID")) else str(row.get("RecordID", "")),
+                }
+            )
+
+    return tsne_points
+
+
 def build_screening_evaluation(df: pd.DataFrame) -> dict[str, Any]:
     """Build JSON-safe data for every screening decision instrument chart."""
 
@@ -124,21 +144,6 @@ def build_screening_evaluation(df: pd.DataFrame) -> dict[str, Any]:
         sankey_targets.append(len(sankey_labels) - 1)
         sankey_values.append(item["count"])
 
-    tsne_points = []
-    if {"TSNE_1", "TSNE_2"}.issubset(df.columns):
-        for index, row in df.iterrows():
-            if pd.isna(row["TSNE_1"]) or pd.isna(row["TSNE_2"]):
-                continue
-            tsne_points.append(
-                {
-                    "x": float(row["TSNE_1"]),
-                    "y": float(row["TSNE_2"]),
-                    "title": "" if pd.isna(row.get("Title")) else str(row.get("Title", "")),
-                    "decision": decisions.loc[index],
-                    "confidence": confidence.loc[index],
-                    "record_id": "" if pd.isna(row.get("RecordID")) else str(row.get("RecordID", "")),
-                }
-            )
 
     return {
         "total": total,
@@ -148,7 +153,7 @@ def build_screening_evaluation(df: pd.DataFrame) -> dict[str, Any]:
         "heatmap": {"x": CONFIDENCE_LEVELS, "y": DECISIONS, "z": heatmap},
         "exclusion_categories": exclusion_categories,
         "funnel": {
-            "stages": ["Records screened", "Include or manual review", "Included"],
+            "stages": ["Records screened", "AI Include or Maybe", "Included"],
             "values": [total, decision_counts["include"] + decision_counts["uncertain"], decision_counts["include"]],
         },
         "sankey": {
@@ -157,8 +162,75 @@ def build_screening_evaluation(df: pd.DataFrame) -> dict[str, Any]:
             "targets": sankey_targets,
             "values": sankey_values,
         },
-        "tsne_points": tsne_points,
-        "manual_review_count": int(((decisions == "uncertain") | (confidence == "low")).sum()),
+        "tsne_points": _decision_points(df, decisions, confidence),
+        "initial_review_flag_count": int(((decisions == "uncertain") | (confidence == "low")).sum()),
+    }
+
+
+def build_staged_evaluation(
+    screening_df: pd.DataFrame,
+    reviewed_df: pd.DataFrame | None = None,
+    *,
+    has_full_text_results: bool = False,
+) -> dict:
+    """Summarize current decisions separately from historical AI review flags."""
+    from .full_text_service import apply_full_text_reviews
+    from .screening_service import apply_human_reviews
+
+    stage = apply_human_reviews(screening_df) if reviewed_df is None else reviewed_df
+    if not has_full_text_results:
+        stage = apply_full_text_reviews(stage)
+
+    def column(name: str) -> pd.Series:
+        return stage.get(name, pd.Series("", index=stage.index)).fillna("").astype(str).str.strip().str.lower()
+
+    def positive(name: str) -> pd.Series:
+        return column(name).isin({"true", "1", "yes"})
+
+    def distribution(decisions: pd.Series) -> dict[str, int]:
+        return {decision: int(decisions.eq(decision).sum()) for decision in DECISIONS}
+
+    final = column("final_decision")
+    abstract = column("abstract_final_decision")
+    full_text = positive("full_text_eligible")
+    # A current staged decision may be inherited from the abstract screen.
+    # Do not count it as a full-text outcome until there is a full-text decision.
+    has_outcome = column("final_decision_source").isin(
+        {"human_full_text", "full_text_ai", "full_text_ai_auto_reviewed"}
+    ) & full_text & final.isin(DECISIONS)
+    full_text_counts = distribution(final[has_outcome])
+    final_counts = distribution(final)
+    # The review funnel describes stages actually reached; an abstract Include
+    # inherited by the latest decision is not a completed full-text Include.
+    funnel = {
+        "stages": ["Records screened", "Advanced to full text", "Full-text decisions recorded", "Included at full text"],
+        "values": [len(stage), int(full_text.sum()), int(has_outcome.sum()), full_text_counts["include"]],
+    }
+    targets = [index for index, decision in enumerate(DECISIONS, 1) if final_counts[decision]]
+    return {
+        "total": len(stage),
+        "abstract_counts": distribution(abstract),
+        "final_counts": final_counts,
+        "full_text_counts": full_text_counts,
+        "charts": {
+            "funnel": funnel,
+            "decision_counts": final_counts,
+            "sankey": {
+                "labels": ["Screened", "Include", "Maybe", "Exclude"],
+                "sources": [0] * len(targets),
+                "targets": targets,
+                "values": [final_counts[DECISIONS[target - 1]] for target in targets],
+            },
+            # Confidence belongs to the model decision that supplied it, not
+            # to a later reviewer override. The latest map has no such field.
+            "tsne_points": _decision_points(stage, final, pd.Series("", index=stage.index)),
+        },
+        "full_text_total": int(full_text.sum()),
+        "not_advanced": int((~full_text).sum()),
+        "without_full_text_decision": int((full_text & ~has_outcome).sum()),
+        "abstract_pending": int(positive("requires_human_review").sum()),
+        "full_text_pending": int((full_text & positive("requires_full_text_review")).sum()),
+        "has_full_text_results": has_full_text_results,
     }
 
 

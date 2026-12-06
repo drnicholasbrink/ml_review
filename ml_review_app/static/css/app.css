@@ -366,6 +366,8 @@ th { color: #3a3a3c; font-size: .76rem; font-weight: 650; letter-spacing: .01em;
 .candidate-abstract { border-top: 1px solid #e2e8f0; padding-top: .75rem; }
 .candidate-abstract p { max-height: 16rem; overflow-y: auto; }
 .evaluation-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
+.evaluation-stage-control { display: flex; align-items: center; gap: .5rem; color: var(--muted); font-size: .78rem; font-weight: 600; }
+.evaluation-stage-control select { min-width: 10rem; margin: 0; padding: .35rem .5rem; font-size: .85rem; }
 .human-reference-section { margin-top: 1.25rem; }
 .human-reference-section h2 { margin: 0 0 .35rem; }
 .reference-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .85rem; }

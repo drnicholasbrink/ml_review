@@ -773,7 +773,7 @@ def test_screening_evaluation_and_human_comparison():
     )
     evaluation = build_screening_evaluation(screened)
     assert evaluation["funnel"]["values"] == [3, 2, 1]
-    assert evaluation["manual_review_count"] == 1
+    assert evaluation["initial_review_flag_count"] == 1
     assert evaluation["exclusion_categories"] == [
         {"category": "population", "label": "Population", "count": 1}
     ]
