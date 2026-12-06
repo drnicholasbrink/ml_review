@@ -142,7 +142,7 @@ th { color: #3a3a3c; font-size: .76rem; font-weight: 650; letter-spacing: .01em;
 .section-heading { display: flex; justify-content: space-between; gap: 1rem; align-items: start; }
 .section-heading h2 { margin-top: 0; }
 .explorer-grid { display: grid; grid-template-columns: minmax(0, 2fr) minmax(260px, 1fr); gap: 1rem; }
-/* Plotly cluster themes stay beside the map rather than over the papers. */
+/* The map and its optional label layer share one plot-sized surface. */
 .cluster-map-grid { align-items: start; scroll-margin-top: 4rem; }
 .cluster-map-card > header h2, .cluster-inspector h2 { margin-top: 0; margin-bottom: .3rem; }
 .cluster-map-card > header p { margin: .25rem 0 .5rem; }
@@ -154,22 +154,34 @@ th { color: #3a3a3c; font-size: .76rem; font-weight: 650; letter-spacing: .01em;
 .cluster-theme-meta { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .4rem; }
 .cluster-theme-meta h3 { margin: 0; font-size: 1.05rem; }
 .cluster-theme-badge { border-radius: 1rem; padding: .15rem .55rem; color: #27436d; background: #edf3fc; font-size: .73rem; font-weight: 650; }
-/* Counts encode within-cluster document support, not the contrast rank. */
-.cluster-theme-terms { display: grid; padding: 0; margin: .65rem 0 .3rem; list-style: none; }
-.cluster-theme-terms li { padding: .47rem 0 .5rem; border-top: 1px solid #e7eaf0; min-width: 0; }
-.cluster-phrase-row { display: flex; align-items: baseline; justify-content: space-between; gap: .4rem; }
-.cluster-phrase-row strong { color: #263951; font-size: .86rem; overflow-wrap: anywhere; }
-.cluster-phrase-count { color: #424b59; font-size: .76rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.cluster-phrase-meter { display: block; appearance: none; width: 100%; height: .34rem; margin: .22rem 0 .16rem; border: none; background: #eaf0f8; border-radius: 1rem; }
-.cluster-phrase-meter::-webkit-meter-bar { background: #eaf0f8; border: none; border-radius: 1rem; }
-.cluster-phrase-meter::-webkit-meter-optimum-value { background: #527eb3; border-radius: 1rem; }
-.cluster-phrase-meter::-moz-meter-bar { background: #527eb3; border-radius: 1rem; }
-.cluster-phrase-compare { display: block; color: #545d6b; font-size: .72rem; }
-.cluster-theme-details .cluster-theme-note { color: var(--muted); font-size: .74rem; }
-.cluster-theme-more { margin-top: .6rem; }
-.cluster-theme-more > summary { cursor: pointer; color: #345b89; font-size: .81rem; font-weight: 590; }
-.cluster-theme-details .cluster-theme-example-heading { margin-top: .65rem; font-size: .78rem; font-weight: 650; }
-.cluster-theme-examples { display: grid; gap: .25rem; list-style: none; padding: 0; margin: .3rem 0; }
+/* Theme views share one cluster, outcome and phrase limit. */
+.cluster-theme-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: .55rem; justify-content: space-between; margin-top: .65rem; }
+.cluster-theme-toolbar label { display: flex; align-items: center; gap: .35rem; font-size: .8rem; color: #424750; }
+.cluster-theme-toolbar select { width: auto; min-height: 2.1rem; padding: .2rem .45rem; }
+.cluster-theme-tabs { display: inline-flex; padding: .18rem; gap: .15rem; background: #eef2f7; border-radius: .55rem; }
+.cluster-theme-tabs button { color: #344661; border: 0; background: transparent; border-radius: .4rem; box-shadow: none; padding: .35rem .6rem; font-size: .8rem; }
+.cluster-theme-tabs button[aria-pressed="true"] { color: #1d3763; background: #fff; box-shadow: 0 1px 4px #12213720; }
+.cluster-theme-terms { display: grid; padding: 0; margin: .65rem 0 .5rem; list-style: none; }
+.cluster-theme-terms li { padding: .45rem .05rem; border-bottom: 1px solid #e7eaf0; color: #233851; font-size: .91rem; font-weight: 600; overflow-wrap: anywhere; }
+.cluster-theme-cloud { display: flex; flex-wrap: wrap; justify-content: center; align-content: center; align-items: baseline; gap: .4rem .8rem; padding: .9rem .7rem; min-height: 7rem; margin: .6rem 0; list-style: none; background: radial-gradient(ellipse at center,#eef6fb 0%,#f8fafc 78%); border: 1px solid #e1ebf4; border-radius: .65rem; }
+.cluster-theme-cloud li { max-width: 100%; line-height: 1.15; font-weight: 650; text-align: center; overflow-wrap: anywhere; }
+.cluster-cloud-weight-0 { font-size: .8rem; color: #486376; }
+.cluster-cloud-weight-1 { font-size: .95rem; color: #426b86; }
+.cluster-cloud-weight-2 { font-size: 1.12rem; color: #2f627a; }
+.cluster-cloud-weight-3 { font-size: 1.35rem; color: #23516b; }
+.cluster-cloud-weight-4 { font-size: clamp(1.5rem, 2vw, 1.85rem); color: #143e59; }
+.cluster-theme-representative { margin-top: .8rem; padding: .55rem .65rem; border-left: 2px solid #799ab8; background: #f5f8fb; }
+.cluster-theme-representative h4 { margin: 0; font-size: .76rem; color: #40556c; }
+.cluster-theme-method { margin-top: .7rem; color: #4b5869; }
+.cluster-theme-method summary { cursor: pointer; font-size: .8rem; }
+.cluster-theme-method p { font-size: .75rem; }
+.cluster-map-layer-control { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin: .45rem 0 .1rem; }
+.cluster-map-layer-control label { display: flex; align-items: center; gap: .4rem; font-size: .84rem; }
+.cluster-scatter-shell { position: relative; min-width: 0; }
+.cluster-scatter-shell #scatter:not([hidden]) { min-height: 450px; }
+.cluster-map-label-layer { position: absolute; inset: 0; z-index: 2; pointer-events: none; overflow: hidden; }
+.cluster-map-theme-label { position: absolute; width: max-content; max-width: min(11rem, 36%); padding: .2rem .4rem; border: 1px solid #ccd8e3; border-radius: .4rem; color: #243f59; background: #ffffffec; box-shadow: 0 1px 2px #12213720; font-size: .74rem; font-weight: 680; line-height: 1.18; text-align: center; overflow-wrap: anywhere; }
+.cluster-map-theme-label.is-pinned { max-width: min(15rem, 48%); border-color: #4a6f90; color: #173954; background: #f6fbff; }
 .cluster-theme-paper { border: 0; background: none; color: #345b89; box-shadow: none; padding: .25rem 0; font-size: .78rem; font-weight: 530; text-align: left; line-height: 1.32; overflow-wrap: anywhere; }
 .cluster-theme-paper:hover { background: none; color: #124b85; text-decoration: underline; }
 .cluster-theme-audit { display: inline-block; margin-top: .4rem; font-size: .86rem; font-weight: 600; }

@@ -76,7 +76,14 @@
     </form>
     <p id="map-outcome-count" class="page-intro">Showing {{ map_stats.shown }} of {{ map_stats.total }} plotted records. {{ map_stats.source }}.</p>
     {% if rows is not none and not rows %}<p class="notice">No plotted records match this outcome.</p>{% endif %}
-    <div id="scatter" aria-describedby="cluster-map-alternative"{% if not rows %} hidden{% endif %}></div>
+    {% if rows %}<div class="cluster-map-layer-control">
+      <label><input id="cluster-map-labels" type="checkbox" aria-controls="cluster-map-label-layer"> Show themes on the map</label>
+      <span id="cluster-map-label-status" class="page-intro" role="status" hidden></span>
+    </div>{% endif %}
+    <div class="cluster-scatter-shell">
+      <div id="scatter" aria-describedby="cluster-map-alternative"{% if not rows %} hidden{% endif %}></div>
+      <div id="cluster-map-label-layer" class="cluster-map-label-layer" aria-hidden="true" hidden></div>
+    </div>
     <p id="cluster-map-alternative" class="visually-hidden">Use the Cluster selector to inspect themes without the Plotly map.</p>
   </div>
   <div class="cluster-map-sidebar">
@@ -90,6 +97,15 @@
         <option value="{{ summary.cluster }}">Cluster {{ summary.cluster }} · {{ summary.size }} {{ 'record' if summary.size == 1 else 'records' }}</option>
         {% endfor %}
       </select>
+      {% if rows %}<div class="cluster-theme-toolbar">
+        <div class="cluster-theme-tabs" role="group" aria-label="Theme view">
+          <button id="cluster-theme-list-button" type="button" aria-pressed="true" aria-controls="cluster-theme-terms">List</button>
+          <button id="cluster-theme-cloud-button" type="button" aria-pressed="false" aria-controls="cluster-theme-cloud">Word cloud</button>
+        </div>
+        <label for="cluster-theme-limit">Themes <select id="cluster-theme-limit">
+          {% for limit in range(3, 13) %}<option value="{{ limit }}"{% if limit == 5 %} selected{% endif %}>{{ limit }}</option>{% endfor %}
+        </select></label>
+      </div>{% endif %}
       <div id="cluster-theme-details" class="cluster-theme-details">
         <p id="cluster-theme-empty" class="page-intro">{{ 'Hover over a point or choose a cluster to see its themes.' if rows else 'No clusters are visible for this filter.' }}</p>
         <div id="cluster-theme-result" hidden>
@@ -98,13 +114,16 @@
           </div>
           <p id="cluster-theme-count" class="page-intro"></p>
           <p id="cluster-theme-status" class="page-intro"></p>
-          <ul id="cluster-theme-terms" class="cluster-theme-terms" aria-label="Distinctive terms" hidden></ul>
-          <p id="cluster-theme-note" class="cluster-theme-note" hidden></p>
-          <details id="cluster-theme-more" class="cluster-theme-more" hidden>
-            <summary id="cluster-theme-more-heading">More phrases and example papers</summary>
-            <ul id="cluster-theme-more-terms" class="cluster-theme-terms" aria-label="More distinctive phrases"></ul>
-            <p id="cluster-theme-example-heading" class="cluster-theme-example-heading" hidden>Example papers</p>
-            <ul id="cluster-theme-examples" class="cluster-theme-examples" hidden></ul>
+          <ul id="cluster-theme-terms" class="cluster-theme-terms" aria-label="Themes" hidden></ul>
+          <ul id="cluster-theme-cloud" class="cluster-theme-cloud" aria-label="Word cloud of themes" hidden></ul>
+          <div id="cluster-theme-representative" class="cluster-theme-representative" hidden>
+            <h4>Representative paper</h4>
+            <button id="cluster-theme-paper" class="cluster-theme-paper" type="button"></button>
+          </div>
+          <details class="cluster-theme-method">
+            <summary>About these themes</summary>
+            <p id="cluster-theme-note"></p>
+            <p>We look for phrases in titles and abstracts that are common here and less common in the other visible clusters. Larger words appear in more papers here. Map labels show a short preview near visible cluster points, not local term density. The representative paper matches the most displayed themes.</p>
           </details>
           <a id="cluster-theme-audit" class="cluster-theme-audit" href="#" hidden>Inspect {{ 'themes and papers' if outcome == 'all' else 'whole saved cluster' }}</a>
         </div>
@@ -318,11 +337,18 @@ const themeCount = document.getElementById('cluster-theme-count');
 const themeStatus = document.getElementById('cluster-theme-status');
 const themeTerms = document.getElementById('cluster-theme-terms');
 const themeNote = document.getElementById('cluster-theme-note');
-const themeMore = document.getElementById('cluster-theme-more');
-const themeMoreHeading = document.getElementById('cluster-theme-more-heading');
-const themeMoreTerms = document.getElementById('cluster-theme-more-terms');
-const themeExampleHeading = document.getElementById('cluster-theme-example-heading');
-const themeExamples = document.getElementById('cluster-theme-examples');
+const themeCloud = document.getElementById('cluster-theme-cloud');
+const themeListButton = document.getElementById('cluster-theme-list-button');
+const themeCloudButton = document.getElementById('cluster-theme-cloud-button');
+const themeLimit = document.getElementById('cluster-theme-limit');
+const themeRepresentative = document.getElementById('cluster-theme-representative');
+const themePaper = document.getElementById('cluster-theme-paper');
+const mapLabelsToggle = document.getElementById('cluster-map-labels');
+const mapLabelLayer = document.getElementById('cluster-map-label-layer');
+const mapLabelStatus = document.getElementById('cluster-map-label-status');
+let themeView = 'list';
+let mapLabelFrame = null;
+let representativePointId = null;
 const themeAudit = document.getElementById('cluster-theme-audit');
 const themeAnnouncement = document.getElementById('cluster-theme-announcement');
 const allLabelUrl = {{ url_for('clustering.cluster_labels', project_id=manifest.project_id, run_id=active_run.run_id, outcome=outcome)|tojson }};
@@ -343,58 +369,130 @@ function fetchClusterLabels() {
   return labelsPromise;
 }
 
-function makeThemePhrase(phrase, recordCount, backgroundCount) {
-  const item = document.createElement('li');
-  const row = document.createElement('div');
-  row.className = 'cluster-phrase-row';
-  const label = document.createElement('strong');
-  label.textContent = phrase.text;
-  const support = document.createElement('span');
-  support.className = 'cluster-phrase-count';
-  support.textContent = `${phrase.record_count}/${recordCount}`;
-  support.setAttribute('aria-label', `${phrase.record_count} of ${recordCount} records`);
-  row.append(label, support);
-  const bar = document.createElement('meter');
-  bar.min = 0;
-  bar.max = recordCount;
-  bar.value = phrase.record_count;
-  bar.className = 'cluster-phrase-meter';
-  bar.setAttribute('aria-hidden', 'true');
-  item.append(row, bar);
-  if (backgroundCount > 0) {
-    const compare = document.createElement('small');
-    compare.className = 'cluster-phrase-compare';
-    compare.textContent = `${phrase.background_count}/${backgroundCount} in other visible clusters`;
-    item.appendChild(compare);
-  }
-  return item;
-}
-
-function drawThemeExamples(terms) {
-  const examples = new Map();
-  terms.forEach(term => (term.examples || []).forEach(example => {
-    if (example.point_id && !examples.has(example.point_id)) examples.set(example.point_id, example);
-  }));
-  Array.from(examples.values()).slice(0, 4).forEach(example => {
+function renderThemeTerms(terms) {
+  const maxCount = Math.max(1, ...terms.map(term => term.record_count));
+  themeTerms.replaceChildren();
+  themeCloud.replaceChildren();
+  terms.forEach(phrase => {
     const item = document.createElement('li');
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.className = 'cluster-theme-paper';
-    button.textContent = example.title || 'Open supporting paper';
-    button.addEventListener('click', async () => {
-      await loadPointDetails(example.point_id);
-      const details = document.getElementById('point-details');
-      const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-      details.scrollIntoView({behavior: reducedMotion ? 'auto' : 'smooth', block:'nearest'});
-    });
-    item.appendChild(button);
-    themeExamples.appendChild(item);
+    item.textContent = phrase.text;
+    themeTerms.append(item);
+    const word = item.cloneNode(true);
+    const band = Math.min(4, Math.floor(4 * Math.sqrt(phrase.record_count / maxCount)));
+    word.className = `cluster-cloud-weight-${band}`;
+    themeCloud.append(word);
   });
-  themeExampleHeading.hidden = !examples.size;
-  themeExamples.hidden = !examples.size;
-  return examples.size;
+  themeTerms.hidden = themeView !== 'list' || !terms.length;
+  themeCloud.hidden = themeView !== 'cloud' || !terms.length;
 }
 
+function setThemeView(view) {
+  themeView = view;
+  themeListButton.setAttribute('aria-pressed', String(view === 'list'));
+  themeCloudButton.setAttribute('aria-pressed', String(view === 'cloud'));
+  themeTerms.hidden = view !== 'list' || !themeTerms.childElementCount;
+  themeCloud.hidden = view !== 'cloud' || !themeCloud.childElementCount;
+}
+themeListButton.addEventListener('click', () => setThemeView('list'));
+themeCloudButton.addEventListener('click', () => setThemeView('cloud'));
+themePaper.addEventListener('click', async () => {
+  if (representativePointId === null) return;
+  await loadPointDetails(representativePointId);
+  const details = document.getElementById('point-details');
+  details.scrollIntoView({behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'nearest'});
+});
+themeLimit.addEventListener('change', () => {
+  showClusterTheme(displayedCluster, {announce: true, force: true});
+  queueMapLabels();
+});
+
+function queueMapLabels() {
+  if (mapLabelFrame !== null) cancelAnimationFrame(mapLabelFrame);
+  mapLabelFrame = requestAnimationFrame(() => {
+    mapLabelFrame = null;
+    drawMapLabels();
+  });
+}
+
+async function drawMapLabels() {
+  if (!mapLabelsToggle.checked) return;
+  const version = ++mapLabelVersion;
+  try {
+    const themes = await fetchClusterLabels();
+    if (version !== mapLabelVersion || !mapLabelsToggle.checked) return;
+    const layout = scatter._fullLayout;
+    if (!layout?.xaxis?.d2p || !layout?.yaxis?.d2p) return;
+    const x = layout.xaxis, y = layout.yaxis;
+    const left = x._offset, right = left + x._length, top = y._offset, bottom = top + y._length;
+    const visible = new Map();
+    for (const row of rows) {
+      const sx = left + x.d2p(row.TSNE_1), sy = top + y.d2p(row.TSNE_2);
+      if (!(sx >= left && sx <= right && sy >= top && sy <= bottom)) continue;
+      const cluster = String(row.Cluster);
+      const position = visible.get(cluster) || {x: 0, y: 0, n: 0, points: []};
+      position.x += sx; position.y += sy; position.n += 1;
+      position.points.push([sx, sy]);
+      visible.set(cluster, position);
+    }
+    const candidates = [...visible.entries()].sort(([a, av], [b, bv]) =>
+      Number(b === pinnedCluster) - Number(a === pinnedCluster) || bv.n - av.n || Number(a) - Number(b));
+    mapLabelLayer.replaceChildren();
+    mapLabelLayer.hidden = false;
+    const occupied = [];
+    const shownPhrases = new Set();
+    const maxLabels = Math.max(2, Math.min(12, Math.floor(x._length * y._length / 19000)));
+    for (const [cluster, point] of candidates) {
+      const group = themes[cluster];
+      if (group?.record_count !== clusterCounts.get(cluster)) continue;
+      const terms = group.phrases.slice(0, Number(themeLimit.value));
+      const phrases = terms.filter(phrase => !shownPhrases.has(phrase.text))
+        .slice(0, cluster === pinnedCluster ? 3 : 1);
+      if (!phrases.length) continue;
+      const label = document.createElement('div');
+      label.className = `cluster-map-theme-label${cluster === pinnedCluster ? ' is-pinned' : ''}`;
+      label.textContent = phrases.map(phrase => phrase.text).join(' · ');
+      mapLabelLayer.append(label);
+      const width = label.offsetWidth, height = label.offsetHeight;
+      const cx = point.x / point.n, cy = point.y / point.n;
+      const distance = ([sx, sy]) => (sx - cx) ** 2 + (sy - cy) ** 2;
+      const [px, py] = point.points.reduce((near, next) => distance(next) < distance(near) ? next : near);
+      const offsets = [[0, -14], [0, 20], [28, 0], [-28, 0]];
+      let placed = false;
+      for (const [dx, dy] of offsets) {
+        const a = Math.max(left + 4, Math.min(right - width - 4, px - width / 2 + dx));
+        const b = Math.max(top + 4, Math.min(bottom - height - 4, py - height / 2 + dy));
+        const box = {a, b, c: a + width, d: b + height};
+        if (box.c > right || box.d > bottom || occupied.some(other =>
+          box.a < other.c + 8 && box.c + 8 > other.a && box.b < other.d + 6 && box.d + 6 > other.b)) continue;
+        label.style.left = `${a}px`;
+        label.style.top = `${b}px`;
+        occupied.push(box);
+        for (const {text} of phrases) shownPhrases.add(text);
+        placed = true;
+        break;
+      }
+      if (!placed) label.remove();
+      if (occupied.length >= maxLabels) break;
+    }
+    mapLabelStatus.textContent = occupied.length ? '' : 'No room for labels at this zoom.';
+    mapLabelStatus.hidden = Boolean(occupied.length);
+  } catch {
+    if (version !== mapLabelVersion || !mapLabelsToggle.checked) return;
+    mapLabelLayer.hidden = true;
+    mapLabelStatus.textContent = 'Could not load map labels. Turn them off and on to retry.';
+    mapLabelStatus.hidden = false;
+  }
+}
+let mapLabelVersion = 0;
+mapLabelsToggle.addEventListener('change', () => {
+  if (mapLabelsToggle.checked) queueMapLabels();
+  else {
+    mapLabelVersion += 1;
+    mapLabelLayer.hidden = true;
+    mapLabelStatus.hidden = true;
+    mapLabelLayer.replaceChildren();
+  }
+});
 async function showClusterTheme(cluster, {announce = false, force = false} = {}) {
   if (!force && displayedCluster === cluster) return;
   displayedCluster = cluster;
@@ -408,14 +506,11 @@ async function showClusterTheme(cluster, {announce = false, force = false} = {})
   themeName.textContent = `Cluster ${cluster}`;
   themeMode.textContent = pinnedCluster === null ? 'Preview' : 'Pinned';
   themeCount.textContent = countText;
-  themeTerms.hidden = true;
-  themeNote.hidden = true;
-  themeMore.hidden = true;
-  themeMore.open = false;
-  themeTerms.replaceChildren();
-  themeMoreTerms.replaceChildren();
-  themeExamples.replaceChildren();
-  themeStatus.textContent = 'Loading distinctive terms…';
+  renderThemeTerms([]);
+  themeRepresentative.hidden = true;
+  representativePointId = null;
+  themeNote.textContent = '';
+  themeStatus.textContent = 'Loading themes…';
   themeStatus.hidden = false;
   themeAudit.href = themeAuditUrl.replace(/\/0(?=\?|\$)/, `/${encodeURIComponent(cluster)}`);
   themeAudit.hidden = false;
@@ -427,28 +522,22 @@ async function showClusterTheme(cluster, {announce = false, force = false} = {})
       themeStatus.textContent = 'Screening results changed. Reload this map to refresh the theme counts.';
       return;
     }
-    const terms = group?.phrases || [];
-    terms.forEach((phrase, index) => {
-      const list = index < 3 ? themeTerms : themeMoreTerms;
-      list.appendChild(makeThemePhrase(phrase, group.record_count, group.background_count));
-    });
-    const exampleCount = drawThemeExamples(terms);
-    themeMore.hidden = terms.length <= 3 && !exampleCount;
-    themeMoreHeading.textContent = terms.length > 3
-      ? `Show ${terms.length - 3} more phrases${exampleCount ? ' and examples' : ''}`
-      : 'Show example papers';
-    themeTerms.hidden = !terms.length;
-    themeNote.hidden = !terms.length;
-    if (terms.length) {
-      const comparison = group.record_count === 1
-        ? 'These phrases describe a single paper, not a shared theme.'
-        : (group.background_count ? 'Ranked by how distinctive they are within this view.'
-          : 'No other clusters are visible for comparison.');
-      themeNote.textContent = `${group.abstract_count}/${group.record_count} have abstracts. ${comparison}`;
+    const limit = Number(themeLimit.value);
+    const terms = (group?.phrases || []).slice(0, limit);
+    renderThemeTerms(terms);
+    const paper = group?.representative_by_limit?.[limit];
+    if (paper?.point_id && paper.title) {
+      representativePointId = paper.point_id;
+      themePaper.textContent = paper.title;
+      themeRepresentative.hidden = false;
+    }
+    if (group) {
+      themeNote.textContent = `${group.abstract_count} of ${group.record_count} records have abstracts.`
+        + (count === 1 ? ' This cluster contains one paper.' : '');
     }
     themeStatus.hidden = Boolean(terms.length);
-    themeStatus.textContent = terms.length ? '' : 'No well-supported distinctive phrases in the supplied titles and abstracts.';
-    if (announce) themeAnnouncement.textContent = `Cluster ${cluster}. ${countText}. ${terms.slice(0, 3).map(term => term.text).join(', ')}`;
+    themeStatus.textContent = terms.length ? '' : 'No clear themes in the supplied titles and abstracts.';
+    if (announce) themeAnnouncement.textContent = `Cluster ${cluster}. ${countText}. ${terms.map(term => term.text).join(', ')}`;
   } catch {
     if (version !== themeRenderVersion) return;
     themeStatus.textContent = 'Could not load terms. Re-select a cluster to retry, or open the audit below.';
@@ -462,11 +551,13 @@ function pinCluster(cluster) {
   pinnedCluster = cluster;
   clusterSelect.value = cluster ?? '';
   showClusterTheme(cluster ?? hoveredCluster, {announce: true, force: true});
-  if (changed) renderScatter(lastKeywordIds, lastStudyIds);
+  if (changed) renderScatter(lastKeywordIds, lastStudyIds).then(queueMapLabels);
 }
 clusterSelect.addEventListener('change', () => pinCluster(clusterSelect.value || null));
 
 renderScatter().then(() => {
+  scatter.on('plotly_relayout', queueMapLabels);
+  scatter.on('plotly_afterplot', queueMapLabels);
   scatter.on('plotly_hover', event => {
     const point = event.points[0];
     if (!Array.isArray(point?.customdata)) return;

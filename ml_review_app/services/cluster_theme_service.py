@@ -18,11 +18,14 @@ _STOP = (ENGLISH_STOP_WORDS - {"fire", "system", "bill"}) | {
     "abstract", "advocate", "analyses", "analysis", "article", "associated", "background", "conclusion", "conclusions",
     "data", "discussion", "effect", "effects", "estimates", "findings", "however",
     "introduction", "method", "methods", "objectives", "outcomes", "paper", "reported",
-    "results", "review", "significant", "study", "studies", "using", "used",
+    "results", "review", "scoping", "significant", "study", "studies", "systematic", "using", "used",
 }
 _CONNECTORS = {"of", "in", "from", "for", "with", "under"}
 _UNFINISHED = {"adverse", "current", "extreme", "future", "historical", "potential", "rapid"}
+_INCOMPLETE_PHRASES = {"low birth", "very low birth"}
 _BYTE_LIMIT = 58
+MIN_THEME_LIMIT = 3
+MAX_THEME_LIMIT = 12
 
 
 def _clean(value: object) -> str:
@@ -48,7 +51,7 @@ def _terms_in_text(value: str) -> set[str]:
             candidates.add(" ".join(tokens[i : i + 2]))
         if i + 2 < len(tokens) and complete[i + 2] and (content[i + 1] or tokens[i + 1] in _CONNECTORS):
             candidates.add(" ".join(tokens[i : i + 3]))
-    return {term for term in candidates if len(term.encode("utf-8")) <= _BYTE_LIMIT}
+    return {term for term in candidates - _INCOMPLETE_PHRASES if len(term.encode("utf-8")) <= _BYTE_LIMIT}
 
 
 def _canonical_phrase(term: str) -> tuple[str, ...]:
@@ -97,10 +100,54 @@ def _rank(inside: Counter, all_terms: Counter, titles: Counter, echoed: Counter,
         if any(_overlaps(key, prior) for prior in canonical):
             continue
         canonical.append(key)
-        terms.append({"text": text, "record_count": count, "background_count": background, "examples": []})
-        if len(terms) >= 8:
+        terms.append({"text": text, "record_count": count, "background_count": background})
+        if len(terms) >= MAX_THEME_LIMIT:
             break
     return terms
+
+
+def _representatives(
+    docs: list[tuple[str, str, str]], phrases: list[dict[str, Any]],
+) -> dict[int, dict[str, Any] | None]:
+    """Find the record covering the most displayed phrases at each display limit."""
+    results: dict[int, dict[str, Any] | None] = dict.fromkeys(range(MIN_THEME_LIMIT, MAX_THEME_LIMIT + 1))
+    if not phrases:
+        return results
+    texts = [phrase["text"] for phrase in phrases]
+    wanted = set(texts)
+    # Only evaluate each distinct prefix once in small or sparse clusters.
+    maximum = len(texts)
+    best: list[tuple[tuple, dict[str, Any]] | None] = [None] * (maximum + 1)
+    for title, abstract, point_id in docs:
+        if not point_id or not title.strip():
+            continue
+        title_hits = wanted & _terms_in_text(title)
+        hits = title_hits | (wanted & _terms_in_text(abstract))
+        if not hits:
+            continue
+        matches = title_matches = priority = 0
+        for prefix, text in enumerate(texts, 1):
+            if text in hits:
+                matches += 1
+                priority |= 1 << (maximum - prefix)
+                title_matches += text in title_hits
+            if not matches:
+                continue
+            # Coverage first, followed by higher-ranked matches, then matches
+            # in the title. Use stable identities for otherwise tied records.
+            rank = (-matches, -priority, -title_matches, point_id, title)
+            if best[prefix] is None or rank < best[prefix][0]:
+                best[prefix] = (rank, {
+                    "point_id": point_id,
+                    "title": title[:240],
+                    "matched_themes": matches,
+                    "visible_themes": prefix,
+                })
+    for limit in results:
+        winner = best[min(limit, maximum)]
+        if winner is not None:
+            results[limit] = winner[1]
+    return results
 
 
 def build_cluster_theme_evidence(frame: pd.DataFrame) -> dict[int, dict[str, Any]]:
@@ -136,21 +183,11 @@ def build_cluster_theme_evidence(frame: pd.DataFrame) -> dict[int, dict[str, Any
     for cluster, docs in sorted(documents.items()):
         size = len(docs)
         terms = _rank(counts[cluster], overall, titles[cluster], echoed[cluster], size, total - size)
-        pending = {term["text"]: term for term in terms}
-        if has_point_ids and pending:
-            # Evidence examples are exact phrase matches; only one per phrase is needed for inspection.
-            for title, abstract, point_id in sorted(docs, key=lambda doc: (doc[2], doc[0])):
-                if not point_id:
-                    continue
-                present = _terms_in_text(title) | _terms_in_text(abstract)
-                for match in present & pending.keys():
-                    pending.pop(match)["examples"].append({"point_id": point_id, "title": title[:145]})
-                if not pending:
-                    break
         result[cluster] = {
             "record_count": size,
             "background_count": total - size,
             "abstract_count": sum(bool(abstract.strip()) for _, abstract, _ in docs),
             "phrases": terms,
+            "representative_by_limit": _representatives(docs, terms) if has_point_ids else {},
         }
     return result
