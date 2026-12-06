@@ -140,6 +140,14 @@ Inspect WCSS before choosing K. Saved t-SNE/K-Means runs form an immutable branc
 
 Clusters are navigation aids, not eligibility decisions.
 
+#### Audit clusters and trace papers
+
+Use the clustering page to see distinctive phrases for a saved K-means run, trace a paper by DOI, record ID or title, and open the evidence for a cluster without selecting it. A trace follows the active branch and distinguishes a recorded cluster selection from a paper that is simply absent in a child run. It does not infer a scientific exclusion or a reviewer rationale.
+
+The cluster evidence counts terms across the full cluster and uses the original embeddings, not the two-dimensional t-SNE coordinates, to propose a small number of descriptive subgroups where the vectors support them. The display shows subgroup sizes and limited examples, including examples from small subgroups. Missing or unusable embeddings are reported separately; neither a subgroup nor a phrase is an eligibility judgment. A label can be useful even when no stable subgroup separates.
+
+The optional **Generate AI summary** action sends only the capped evidence pack (counts, phrases and selected excerpts, no raw embeddings) to OpenAI. It requires an explicit click and uses the configured screening key. Summaries must reference supplied paper IDs from each represented subgroup and are cached by run, evidence, model and prompt. They do not change clustering membership, selections or decisions. When deciding whether to narrow a real review, use independent known papers and sample the discarded clusters; passing a benchmark which was used to select clusters does not establish recall.
+
 ### 6. Screen and review
 
 Run structured title-and-abstract screening, then review records one at a time or in a list. Reviewers can filter independently by review status, final decision, AI decision, identifiers, citation text, or keywords.

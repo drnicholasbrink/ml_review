@@ -142,6 +142,23 @@ th { color: #3a3a3c; font-size: .76rem; font-weight: 650; letter-spacing: .01em;
 .section-heading { display: flex; justify-content: space-between; gap: 1rem; align-items: start; }
 .section-heading h2 { margin-top: 0; }
 .explorer-grid { display: grid; grid-template-columns: minmax(0, 2fr) minmax(260px, 1fr); gap: 1rem; }
+/* Plotly cluster themes stay beside the map rather than over the papers. */
+.cluster-map-grid { align-items: start; scroll-margin-top: 4rem; }
+.cluster-map-card > header h2, .cluster-inspector h2 { margin-top: 0; margin-bottom: .3rem; }
+.cluster-map-card > header p { margin: .25rem 0 .5rem; }
+.cluster-map-sidebar, .cluster-inspector { min-width: 0; }
+.cluster-inspector > label { display: block; margin: .8rem 0 .3rem; font-size: .85rem; color: #424750; }
+.cluster-inspector select { width: 100%; }
+.cluster-theme-details { margin-top: .9rem; padding-top: .85rem; border-top: 1px solid #e7eaf0; min-height: 5rem; }
+.cluster-theme-details p { margin: .25rem 0 .55rem; font-size: .85rem; }
+.cluster-theme-meta { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .4rem; }
+.cluster-theme-meta h3 { margin: 0; font-size: 1.05rem; }
+.cluster-theme-badge { border-radius: 1rem; padding: .15rem .55rem; color: #27436d; background: #edf3fc; font-size: .73rem; font-weight: 650; }
+.cluster-theme-terms { display: flex; flex-wrap: wrap; gap: .35rem; padding: 0; margin: .65rem 0 .3rem; list-style: none; }
+.cluster-theme-terms li { background: #f2f5f9; border: 1px solid #e4e9f2; color: #283b57; padding: .2rem .45rem; border-radius: .45rem; font-size: .79rem; line-height: 1.4; overflow-wrap: anywhere; min-width: 0; max-width: 100%; }
+.cluster-theme-details .cluster-theme-note { color: var(--muted); font-size: .76rem; }
+.cluster-theme-audit { display: inline-block; margin-top: .4rem; font-size: .86rem; font-weight: 600; }
+.cluster-map-sidebar .point-details { margin-bottom: 0; }
 .point-details { max-height: 650px; overflow: auto; overscroll-behavior: contain; }
 .abstract-text { white-space: pre-wrap; overflow-wrap: anywhere; }
 .record-meta { color: var(--muted); }
@@ -416,3 +433,5 @@ input[type="checkbox"], input[type="radio"] { min-height: 0; accent-color: var(-
   .record-navigation .button { padding-inline: .65rem; }
   .run-card { margin-left: calc(var(--branch-depth) * .35rem); }
 }
+
+.visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }

@@ -59,22 +59,78 @@
 
 {% if scores %}<section class="card"><h2>Saved WCSS for {{ active_run.run_id }}</h2><p class="page-intro">This curve was displayed before {{ active_run.n_clusters }} clusters were chosen.</p><div id="active-elbow"></div></section>{% endif %}
 
-<section class="explorer-grid">
-  <div class="card"><h2>Interactive map</h2><p class="page-intro">Click a point to view its citation and abstract.</p><div id="scatter"></div></div>
-  <aside class="card point-details" id="point-details" aria-live="polite">
-    <h2>Selected record</h2>
-    <p>Choose a point in the map.</p>
-  </aside>
+<section id="cluster-map" class="explorer-grid cluster-map-grid">
+  <div class="card cluster-map-card">
+    <header>
+      <h2>Interactive map</h2>
+      <p class="page-intro">Hover to preview a cluster. Click a point to pin its cluster and open the paper.</p>
+    </header>
+    <form method="get" action="{{ url_for('clustering.clustering', project_id=manifest.project_id, _anchor='cluster-map') }}" class="cluster-outcome-form form-inline">
+      <label for="map-outcome">Screening outcome</label>
+      <select id="map-outcome" name="outcome">
+        {% for value, label in outcome_options.items() %}
+        <option value="{{ value }}"{% if value == outcome %} selected{% endif %}>{{ label }}</option>
+        {% endfor %}
+      </select>
+      <button type="submit" class="secondary">Apply filter</button>
+    </form>
+    <p id="map-outcome-count" class="page-intro">Showing {{ map_stats.shown }} of {{ map_stats.total }} plotted records. {{ map_stats.source }}.</p>
+    {% if rows is not none and not rows %}<p class="notice">No plotted records match this outcome.</p>{% endif %}
+    <div id="scatter" aria-describedby="cluster-map-alternative"{% if not rows %} hidden{% endif %}></div>
+    <p id="cluster-map-alternative" class="visually-hidden">Use the Cluster selector to inspect themes without the Plotly map.</p>
+  </div>
+  <div class="cluster-map-sidebar">
+    <aside class="card cluster-inspector" id="cluster-inspector" aria-labelledby="cluster-inspector-heading">
+      <p class="eyebrow">Saved K-means run</p>
+      <h2 id="cluster-inspector-heading">Cluster themes</h2>
+      <label for="cluster-theme-select">Cluster</label>
+      <select id="cluster-theme-select" aria-controls="cluster-theme-details"{% if not rows %} disabled{% endif %}>
+        <option value="">Follow the map hover</option>
+        {% for summary in cluster_summaries %}
+        <option value="{{ summary.cluster }}">Cluster {{ summary.cluster }} · {{ summary.size }} {{ 'record' if summary.size == 1 else 'records' }}</option>
+        {% endfor %}
+      </select>
+      <div id="cluster-theme-details" class="cluster-theme-details">
+        <p id="cluster-theme-empty" class="page-intro">{{ 'Hover over a point or choose a cluster to see its themes.' if rows else 'No clusters are visible for this filter.' }}</p>
+        <div id="cluster-theme-result" hidden>
+          <div class="cluster-theme-meta">
+            <h3 id="cluster-theme-name"></h3><span class="cluster-theme-badge" id="cluster-theme-mode"></span>
+          </div>
+          <p id="cluster-theme-count" class="page-intro"></p>
+          <p id="cluster-theme-status" class="page-intro"></p>
+          <ul id="cluster-theme-terms" class="cluster-theme-terms" aria-label="Distinctive terms" hidden></ul>
+          <p id="cluster-theme-note" class="cluster-theme-note" hidden>Ranked by how distinctive each phrase is, not by how often it occurs.</p>
+          <a id="cluster-theme-audit" class="cluster-theme-audit" href="#" hidden>Inspect {{ 'themes and papers' if outcome == 'all' else 'whole saved cluster' }}</a>
+        </div>
+      </div>
+      <p id="cluster-theme-announcement" class="visually-hidden" role="status"></p>
+    </aside>
+    <aside class="card point-details" id="point-details" aria-live="polite">
+      <h2>Selected record</h2>
+      <p>Choose a point in the map.</p>
+    </aside>
+  </div>
+</section>
+
+<section class="card">
+  <h2>Trace a paper through the active branch</h2>
+  <form method="get" action="{{ url_for('clustering.paper_trace', project_id=manifest.project_id) }}" class="form-inline">
+    <label>DOI, record ID or title <input name="q" type="search" maxlength="350" required></label>
+    <button type="submit" class="secondary">Find paper trail</button>
+  </form>
+  <p class="page-intro">See each saved pass, including clusters that did not advance. This does not change the screening selection.</p>
 </section>
 
 <section class="card stack cluster-explorer" id="cluster-explorer">
   <div>
     <p class="eyebrow">Exploratory review</p>
     <h2>Search and compare clusters</h2>
-    <p class="page-intro">Compare document prevalence and find individual studies in the active run. Search never changes the selected clusters.</p>
+    <p class="page-intro">Compare document prevalence and find individual studies among the plotted records. Search never changes the selected clusters.</p>
   </div>
 
+  {% if rows %}
   <form id="cluster-search-form" class="stack" method="get" action="{{ url_for('clustering.search', project_id=manifest.project_id) }}">
+    <input type="hidden" name="outcome" value="{{ outcome }}">
     <div class="cluster-search-grid">
       <label>Keywords
         <textarea id="cluster-keywords" name="keywords" rows="4" placeholder="heat exposure, preterm birth&#10;maternal health"></textarea>
@@ -105,19 +161,27 @@
   </div>
 
   <div id="study-results" class="study-results" aria-live="polite"></div>
+  {% endif %}
 
   <form id="cluster-action-form" method="post" action="{{ url_for('clustering.select_clusters', project_id=manifest.project_id) }}" class="stack">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    {% if outcome == 'all' %}
     <h2>Create a child branch from {{ active_run.run_id }}</h2>
-    <p class="page-intro">Use one cluster selection for either action. Creating a child branch shows its WCSS curve before asking for the number of subclusters; continuing to screening exports the selected records.</p>
-    <div class="table-scroll">
+    <p class="page-intro">These actions use entire saved clusters. Creating a child branch shows its WCSS curve before asking for the number of subclusters; continuing to screening exports the selected clusters.</p>
+    {% else %}
+    <h2>Clusters in this view</h2>
+    <p class="page-intro">Filtering only changes what you see. <a href="{{ url_for('clustering.clustering', project_id=manifest.project_id, outcome='all', _anchor='cluster-map') }}">Show all records</a> to create a branch or change the screening selection.</p>
+    {% endif %}
+    {% if cluster_summaries %}<div class="table-scroll">
       <table class="cluster-table">
-        <thead><tr><th class="cluster-select-column">Select</th><th>Cluster</th><th>Records</th><th>Per-keyword prevalence</th><th>Combined prevalence</th></tr></thead>
+        <thead><tr>{% if outcome == 'all' %}<th class="cluster-select-column">Select</th>{% endif %}<th>Cluster</th><th>Plotted records</th><th>Per-keyword prevalence</th><th>Combined prevalence</th></tr></thead>
         <tbody>
         {% for summary in cluster_summaries %}
           <tr class="cluster-stat-row" data-cluster="{{ summary.cluster }}">
-            <td class="cluster-select-column"><input type="checkbox" name="clusters" value="{{ summary.cluster }}" checked aria-label="Select cluster {{ summary.cluster }}"></td>
-            <td><strong>Cluster {{ summary.cluster }}</strong></td>
+            {% if outcome == 'all' %}<td class="cluster-select-column"><input type="checkbox" name="clusters" value="{{ summary.cluster }}" checked aria-label="Select cluster {{ summary.cluster }}"></td>{% endif %}
+            <td><strong>Cluster {{ summary.cluster }}</strong><br>
+              <a href="{{ url_for('clustering.cluster_audit', project_id=manifest.project_id, run_id=active_run.run_id, cluster=summary.cluster, outcome=outcome) }}">Inspect {{ 'themes' if outcome == 'all' else 'whole cluster' }}</a>
+            </td>
             <td>{{ summary.size }}</td>
             <td class="keyword-statistics"><span class="page-intro">Run a keyword search</span></td>
             <td class="combined-prevalence">—</td>
@@ -125,7 +189,8 @@
         {% endfor %}
         </tbody>
       </table>
-    </div>
+    </div>{% endif %}
+    {% if outcome == 'all' and cluster_summaries %}
     <div class="form-inline">
       <label>Random seed <input type="number" min="0" max="2147483647" name="random_state" value="{{ active_run.random_state }}"></label>
       <label>Perplexity <input type="number" min="0.1" max="1000" step="0.1" name="perplexity" placeholder="Automatic"></label>
@@ -134,6 +199,7 @@
       <button type="submit" formaction="{{ url_for('clustering.subcluster', project_id=manifest.project_id) }}">Create child branch</button>
       <button type="submit" class="secondary">Continue to screening</button>
     </div>
+    {% endif %}
   </form>
 </section>
 {% endif %}
@@ -151,36 +217,66 @@ Plotly.newPlot('active-elbow', [{x: {{ scores|map(attribute='k')|list|tojson }},
 const rows = {{ rows|tojson }};
 const scatter = document.getElementById('scatter');
 const activeRunId = {{ active_run.run_id|tojson }};
-const scatterLayout = responsiveLayout({title: 'Saved t-SNE coordinates', xaxis:{title:'t-SNE 1'}, yaxis:{title:'t-SNE 2'}, margin:{t:55}});
+const currentOutcome = {{ outcome|tojson }};
+const outcomeLabels = {{ outcome_options|tojson }};
+const clusterCounts = new Map({{ cluster_summaries | tojson }}.map(item => [String(item.cluster), item.size]));
+const scatterLayout = responsiveLayout({
+  uirevision: activeRunId,
+  hovermode: 'closest',
+  xaxis: {title:'t-SNE 1', zeroline:false, gridcolor:'#edf0f5', range:{{ map_stats.x_range|tojson }}},
+  yaxis: {title:'t-SNE 2', zeroline:false, gridcolor:'#edf0f5', range:{{ map_stats.y_range|tojson }}},
+  margin: {t:22, l:56, b:53, r:20},
+});
+const pointsWithCounts = points => points.map(row => [row.PointID, row.Cluster, clusterCounts.get(String(row.Cluster)), outcomeLabels[row.Outcome]]);
 
 function highlightTrace(points, name, color, symbol) {
   return {
     x: points.map(row => row.TSNE_1), y: points.map(row => row.TSNE_2),
-    text: points.map(row => row.Title || row.RecordID), customdata: points.map(row => row.PointID),
+    text: points.map(row => row.Title || row.RecordID), customdata: pointsWithCounts(points),
     mode: 'markers', type: points.length <= 2000 ? 'scatter' : 'scattergl', name, showlegend: points.length > 0,
     marker: {color, symbol, size: 14, opacity: 1, line:{color:'#ffffff',width:1.5}},
-    hovertemplate: `<b>${name}</b><br>%{text}<br>Cluster %{customdata[1]}<extra></extra>`
+    hovertemplate: `<b>${name}</b><br>%{text}<br>Cluster %{customdata[1]} · %{customdata[2]} plotted records<br>%{customdata[3]}<extra></extra>`
   };
 }
 
+let pinnedCluster = null;
+let hoveredCluster = null;
+let displayedCluster = null;
+let labelsPromise = null;
+let themeRenderVersion = 0;
+let lastKeywordIds = [];
+let lastStudyIds = [];
+
 function renderScatter(keywordPointIds = [], studyPointIds = []) {
+  lastKeywordIds = keywordPointIds;
+  lastStudyIds = studyPointIds;
   const keywordIds = new Set(keywordPointIds);
   const studyIds = new Set(studyPointIds);
   const searchActive = keywordIds.size > 0 || studyIds.size > 0;
   const baseTrace = {
     x: rows.map(row => row.TSNE_1), y: rows.map(row => row.TSNE_2),
-    text: rows.map(row => row.Title || row.RecordID), customdata: rows.map(row => [row.PointID, row.Cluster]),
+    text: rows.map(row => row.Title || row.RecordID), customdata: pointsWithCounts(rows),
     mode: 'markers', type: rows.length <= 2000 ? 'scatter' : 'scattergl', name: 'All records', showlegend: false,
-    marker: {color: rows.map(row => row.Cluster), colorscale: 'Viridis', size: 10, opacity: searchActive ? 0.2 : 0.85},
-    hovertemplate: '%{text}<br>Cluster %{customdata[1]}<extra></extra>'
+    marker: {color: rows.map(row => row.Cluster), colorscale: 'Viridis', cmin: {{ map_stats.color_min|tojson }}, cmax: {{ map_stats.color_max|tojson }}, size: 10, opacity: searchActive ? 0.2 : (pinnedCluster === null ? 0.78 : 0.20)},
+    hovertemplate: '%{text}<br>Cluster %{customdata[1]} · %{customdata[2]} plotted records<br>%{customdata[3]}<extra></extra>'
   };
   const keywordRows = rows.filter(row => keywordIds.has(String(row.PointID)));
   const studyRows = rows.filter(row => studyIds.has(String(row.PointID)));
-  const keywordTrace = highlightTrace(keywordRows, 'Keyword match', '#ea580c', 'diamond');
-  keywordTrace.customdata = keywordRows.map(row => [row.PointID, row.Cluster]);
-  const studyTrace = highlightTrace(studyRows, 'Study match', '#7c3aed', 'star');
-  studyTrace.customdata = studyRows.map(row => [row.PointID, row.Cluster]);
-  Plotly.react(scatter, [baseTrace, keywordTrace, studyTrace], scatterLayout, plotConfig);
+  const traces = [baseTrace];
+  if (pinnedCluster !== null) {
+    const pinned = rows.filter(row => String(row.Cluster) === pinnedCluster);
+    traces.push({
+      ...highlightTrace(pinned, 'Pinned cluster', '#1d3763', 'circle-open'),
+      showlegend: false,
+      marker: {color:'#1d3763', symbol:'circle-open', size:12, opacity:0.78, line:{width:1.4}},
+      hovertemplate: '%{text}<br>Cluster %{customdata[1]} · %{customdata[2]} plotted records<br>%{customdata[3]}<extra></extra>'
+    });
+  }
+  traces.push(
+    highlightTrace(keywordRows, 'Keyword match', '#ea580c', 'diamond'),
+    highlightTrace(studyRows, 'Study match', '#7c3aed', 'star'),
+  );
+  return Plotly.react(scatter, traces, scatterLayout, plotConfig);
 }
 
 async function loadPointDetails(pointId) {
@@ -207,9 +303,97 @@ async function loadPointDetails(pointId) {
   }
 }
 
-renderScatter();
-scatter.on('plotly_click', event => {
-  loadPointDetails(event.points[0].customdata[0]);
+const clusterSelect = document.getElementById('cluster-theme-select');
+const themeEmpty = document.getElementById('cluster-theme-empty');
+const themeResult = document.getElementById('cluster-theme-result');
+const themeName = document.getElementById('cluster-theme-name');
+const themeMode = document.getElementById('cluster-theme-mode');
+const themeCount = document.getElementById('cluster-theme-count');
+const themeStatus = document.getElementById('cluster-theme-status');
+const themeTerms = document.getElementById('cluster-theme-terms');
+const themeNote = document.getElementById('cluster-theme-note');
+const themeAudit = document.getElementById('cluster-theme-audit');
+const themeAnnouncement = document.getElementById('cluster-theme-announcement');
+const allLabelUrl = {{ url_for('clustering.cluster_labels', project_id=manifest.project_id, run_id=active_run.run_id, outcome=outcome)|tojson }};
+const themeAuditUrl = {{ url_for('clustering.cluster_audit', project_id=manifest.project_id, run_id=active_run.run_id, cluster=0, outcome=outcome)|tojson }};
+
+function fetchClusterLabels() {
+  if (!labelsPromise) {
+    labelsPromise = fetch(allLabelUrl).then(async response => {
+      if (!response.ok) throw new Error('Cluster themes could not be loaded.');
+      const result = await response.json();
+      if (result.run_id !== activeRunId || result.outcome !== currentOutcome || !result.labels) throw new Error('Cluster themes could not be loaded.');
+      return result.labels;
+    }).catch(error => {
+      labelsPromise = null;
+      throw error;
+    });
+  }
+  return labelsPromise;
+}
+
+async function showClusterTheme(cluster, {announce = false, force = false} = {}) {
+  if (!force && displayedCluster === cluster) return;
+  displayedCluster = cluster;
+  const version = ++themeRenderVersion;
+  const selected = cluster !== null && clusterCounts.has(cluster);
+  themeEmpty.hidden = selected;
+  themeResult.hidden = !selected;
+  if (!selected) return;
+  const count = clusterCounts.get(cluster);
+  const countText = `${count.toLocaleString()} ${count === 1 ? 'record' : 'records'} · ${(100 * count / rows.length).toFixed(1)}% of the displayed records`;
+  themeName.textContent = `Cluster ${cluster}`;
+  themeMode.textContent = pinnedCluster === null ? 'Preview' : 'Pinned';
+  themeCount.textContent = countText;
+  themeTerms.hidden = true;
+  themeNote.hidden = true;
+  themeTerms.replaceChildren();
+  themeStatus.textContent = 'Loading distinctive terms…';
+  themeStatus.hidden = false;
+  themeAudit.href = themeAuditUrl.replace(/\/0(?=\?|\$)/, `/${encodeURIComponent(cluster)}`);
+  themeAudit.hidden = false;
+  try {
+    const labels = await fetchClusterLabels();
+    if (version !== themeRenderVersion) return;
+    const terms = Array.isArray(labels[cluster]) ? labels[cluster].slice(0, 6) : [];
+    for (const term of terms) {
+      themeTerms.appendChild(Object.assign(document.createElement('li'), {textContent: String(term)}));
+    }
+    themeTerms.hidden = !terms.length;
+    themeNote.hidden = !terms.length;
+    themeStatus.hidden = Boolean(terms.length);
+    themeStatus.textContent = terms.length ? '' : 'No distinctive terms in the supplied titles and abstracts.';
+    if (announce) themeAnnouncement.textContent = `Cluster ${cluster}. ${countText}. ${terms.join(', ')}`;
+  } catch {
+    if (version !== themeRenderVersion) return;
+    themeStatus.textContent = 'Could not load terms. Re-select a cluster to retry, or open the audit below.';
+    if (announce) themeAnnouncement.textContent = themeStatus.textContent;
+  }
+}
+
+function pinCluster(cluster) {
+  if (cluster !== null && !clusterCounts.has(cluster)) return;
+  const changed = pinnedCluster !== cluster;
+  pinnedCluster = cluster;
+  clusterSelect.value = cluster ?? '';
+  showClusterTheme(cluster ?? hoveredCluster, {announce: true, force: true});
+  if (changed) renderScatter(lastKeywordIds, lastStudyIds);
+}
+clusterSelect.addEventListener('change', () => pinCluster(clusterSelect.value || null));
+
+renderScatter().then(() => {
+  scatter.on('plotly_hover', event => {
+    const point = event.points[0];
+    if (!Array.isArray(point?.customdata)) return;
+    hoveredCluster = String(point.customdata[1]);
+    if (pinnedCluster === null) showClusterTheme(hoveredCluster);
+  });
+  scatter.on('plotly_click', event => {
+    const point = event.points[0];
+    if (!Array.isArray(point?.customdata)) return;
+    pinCluster(String(point.customdata[1]));
+    loadPointDetails(point.customdata[0]);
+  });
 });
 
 const searchForm = document.getElementById('cluster-search-form');
@@ -281,7 +465,7 @@ searchForm.addEventListener('submit', async event => {
     const response = await fetch(`${searchForm.action}?${parameters.toString()}`, {headers:{Accept:'application/json'}});
     const result = await response.json();
     if (!response.ok) throw new Error(result.error || 'Cluster search failed');
-    if (result.run_id !== activeRunId) throw new Error('The active branch changed. Reload this page and search again.');
+    if (result.run_id !== activeRunId || result.outcome !== currentOutcome) throw new Error('The map view changed. Reload this page and search again.');
     updateClusterStatistics(result); renderStudyResults(result);
     renderScatter(result.keyword_matched_point_ids, result.study_matched_point_ids);
     const keywordMessage = result.keywords.length ? `${result.keywords.length} normalized keyword${result.keywords.length === 1 ? '' : 's'} using ${result.match_mode} matching; ${result.keyword_matched_point_ids.length} matching record${result.keyword_matched_point_ids.length === 1 ? '' : 's'}.` : 'No keyword search.';
