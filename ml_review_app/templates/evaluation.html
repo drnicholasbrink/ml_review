@@ -3,31 +3,93 @@
 {% block title %}Evaluation · ML Review{% endblock %}
 {% block content %}
 <h1>{{ manifest.name }} · Screening evaluation</h1>
-<p class="page-intro">Explore every structured decision instrument. These summaries describe AI-assisted screening and do not replace human review.</p>
+<nav class="form-actions" aria-label="Evaluation stage">
+  <a class="button{{ ' secondary' if view != 'latest' else '' }}" {% if view == 'latest' %}aria-current="page"{% endif %} href="{{ url_for('evaluation.evaluation', project_id=manifest.project_id) }}">Latest decisions</a>
+  <a class="button{{ ' secondary' if view != 'ai' else '' }}" {% if view == 'ai' %}aria-current="page"{% endif %} href="{{ url_for('evaluation.evaluation', project_id=manifest.project_id, stage='ai') }}">AI first pass</a>
+</nav>
 {% if error %}<p class="notice" role="alert">{{ error }}</p>{% endif %}
-{% if not evaluation %}<p class="notice">Run screening before opening evaluation.</p>{% endif %}
+{% if not evaluation and not staged %}<p class="notice">Run screening before opening evaluation.</p>{% endif %}
 
-{% if evaluation %}
+{% if staged and view == "latest" %}
+<section class="card stack" aria-labelledby="latest-decisions">
+  <h2 id="latest-decisions">Current screening decisions</h2>
+  <p class="page-intro">{{ staged.total }} screened records. Latest decisions reflect any saved overrides. They can still include AI decisions or fall back to the title/abstract decision when no full-text decision exists; they are not independent human sign-off.</p>
+  <div class="table-scroll"><table class="data-table">
+    <thead><tr><th scope="col">Stage</th><th scope="col">Include</th><th scope="col">Maybe</th><th scope="col">Exclude</th></tr></thead>
+    <tbody>
+      <tr><th scope="row">Latest across all {{ staged.total }} screened records</th><td>{{ staged.final_counts.include }}</td><td>{{ staged.final_counts.uncertain }}</td><td>{{ staged.final_counts.exclude }}</td></tr>
+      <tr><th scope="row">After title/abstract review</th><td>{{ staged.abstract_counts.include }}</td><td>{{ staged.abstract_counts.uncertain }}</td><td>{{ staged.abstract_counts.exclude }}</td></tr>
+      <tr><th scope="row">Full-text decisions only</th><td>{{ staged.full_text_counts.include }}</td><td>{{ staged.full_text_counts.uncertain }}</td><td>{{ staged.full_text_counts.exclude }}</td></tr>
+    </tbody>
+  </table></div>
+  <p class="page-intro"><strong>{{ staged.full_text_total }}</strong> in the full-text set · <strong>{{ staged.not_advanced }}</strong> did not advance · <strong>{{ staged.without_full_text_decision }}</strong> in the full-text set without a full-text decision.</p>
+</section>
+<section class="card stack" aria-labelledby="outstanding-review">
+  <h2 id="outstanding-review">Outstanding review</h2>
+  <div class="summary-cards">
+    <div class="summary-card"><strong>{{ staged.abstract_pending }}</strong><span>Title/abstract review pending</span></div>
+    <div class="summary-card"><strong>{{ staged.full_text_pending }}</strong><span>Full-text review pending</span></div>
+  </div>
+  <p class="page-intro">Pending counts use current workflow status, not the original AI flags. A full-text AI decision can exist while a record is still pending review. The two counts may overlap.</p>
+</section>
+{% endif %}
+
+{% if evaluation and view == "ai" %}
+<h2>Initial AI title/abstract screening</h2>
+<p class="page-intro">Historical AI decisions before review or overrides. These are not the current eligibility decisions or review queue.</p>
 <section class="summary-cards">
   <div class="summary-card"><strong>{{ evaluation.total }}</strong><span>Screened</span></div>
   <div class="summary-card include"><strong>{{ evaluation.decision_counts.include }}</strong><span>Included</span></div>
   <div class="summary-card uncertain"><strong>{{ evaluation.decision_counts.uncertain }}</strong><span>Uncertain</span></div>
   <div class="summary-card exclude"><strong>{{ evaluation.decision_counts.exclude }}</strong><span>Excluded</span></div>
-  <div class="summary-card"><strong>{{ evaluation.manual_review_count }}</strong><span>Manual-review queue</span></div>
+  <div class="summary-card"><strong>{{ evaluation.initial_review_flag_count }}</strong><span>Initially flagged (Maybe or low confidence)</span></div>
 </section>
 
-<section class="evaluation-grid">
-  <article class="card chart-card chart-wide"><h2>Screening funnel</h2><div id="funnel-chart" class="plot"></div></article>
-  <article class="card chart-card chart-wide"><h2>Decision pipeline</h2><p class="page-intro">Follow screened records into decisions and broad exclusion categories.</p><div id="sankey-chart" class="plot"></div></article>
-  <article class="card chart-card"><h2>Decision distribution</h2><div id="decision-chart" class="plot"></div></article>
-  <article class="card chart-card"><h2>Confidence distribution</h2><div id="confidence-chart" class="plot"></div></article>
-  <article class="card chart-card"><h2>Decision × confidence</h2><div id="heatmap-chart" class="plot"></div></article>
-  <article class="card chart-card"><h2>Decision instruments</h2><p class="page-intro">Matched and not-matched counts for every structured criterion.</p><div id="criteria-chart" class="plot"></div></article>
-  <article class="card chart-card chart-wide"><h2>Broad exclusion categories</h2><p class="page-intro">Specific record-level reasons remain available in screening results for audit and human review.</p><div id="exclusion-chart" class="plot"></div></article>
-  {% if evaluation.tsne_points %}
-  <article class="card chart-card chart-wide"><h2>t-SNE by screening decision</h2><p class="page-intro">Toggle decisions in the legend and hover over points to identify studies.</p><div id="tsne-decision-chart" class="plot plot-tall"></div></article>
-  <article class="card chart-card chart-wide"><h2>t-SNE by confidence</h2><div id="tsne-confidence-chart" class="plot plot-tall"></div></article>
+{% endif %}
+
+{% if evaluation %}
+{% macro stage_control(panel, name) %}
+<label class="evaluation-stage-control">Source
+  <select data-stage-panel="{{ panel }}" aria-label="{{ name }} source">
+    <option value="latest"{% if view == 'latest' %} selected{% endif %}>Latest decisions</option>
+    <option value="ai"{% if view == 'ai' %} selected{% endif %}>AI first pass</option>
+  </select>
+</label>
+{% endmacro %}
+<section class="evaluation-grid" aria-label="Screening decision charts">
+  <article class="card chart-card chart-wide">
+    <div class="section-heading"><h2>Screening funnel</h2>{{ stage_control('funnel', 'Screening funnel') }}</div>
+    <p id="funnel-note" class="page-intro" aria-live="polite"></p><div id="funnel-chart" class="plot"></div>
+  </article>
+  <article class="card chart-card chart-wide">
+    <div class="section-heading"><h2>Decision pipeline</h2>{{ stage_control('sankey', 'Decision pipeline') }}</div>
+    <p id="sankey-note" class="page-intro" aria-live="polite"></p><div id="sankey-chart" class="plot"></div>
+  </article>
+  <article class="card chart-card">
+    <div class="section-heading"><h2>Decision distribution</h2>{{ stage_control('decision', 'Decision distribution') }}</div>
+    <div id="decision-chart" class="plot"></div>
+  </article>
+  {% if evaluation.tsne_points or staged.charts.tsne_points %}
+  <article class="card chart-card chart-wide">
+    <div class="section-heading"><h2>t-SNE by screening decision</h2>{{ stage_control('tsne-decision', 't-SNE by screening decision') }}</div>
+    <p class="page-intro">Toggle decisions in the legend and hover over points to identify studies.</p>
+    <p id="tsne-decision-empty" class="muted" hidden>No mapped studies for this decision source.</p><div id="tsne-decision-chart" class="plot plot-tall"></div>
+  </article>
   {% endif %}
+</section>
+
+<section class="stack" aria-labelledby="ai-diagnostics">
+  <div><p class="eyebrow">AI first pass only</p><h2 id="ai-diagnostics">AI screening diagnostics</h2>
+  <p class="page-intro">Confidence, criteria checks and AI exclusion reasons belong to the first pass. They do not describe later decisions.</p></div>
+  <div class="evaluation-grid">
+    <article class="card chart-card"><h3>Confidence distribution</h3><div id="confidence-chart" class="plot"></div></article>
+    <article class="card chart-card"><h3>Decision × confidence</h3><div id="heatmap-chart" class="plot"></div></article>
+    <article class="card chart-card"><h3>Decision instruments</h3><p class="page-intro">Matched and not-matched counts for every structured criterion.</p><div id="criteria-chart" class="plot"></div></article>
+    <article class="card chart-card chart-wide"><h3>Broad exclusion categories</h3><p class="page-intro">Specific record-level reasons remain available in screening results for audit and human review.</p><div id="exclusion-chart" class="plot"></div></article>
+    {% if evaluation.tsne_points %}
+    <article class="card chart-card chart-wide"><h3>t-SNE by AI confidence</h3><div id="tsne-confidence-chart" class="plot plot-tall"></div></article>
+    {% endif %}
+  </div>
 </section>
 
 <section class="card stack human-reference-section">
@@ -94,13 +156,74 @@ const shortChartLabel = value => {
   return normalized.length <= 48 ? normalized : `${normalized.slice(0,45).trimEnd()}…`;
 };
 
-Plotly.newPlot('funnel-chart', [{type:'funnel', y:evaluation.funnel.stages, x:evaluation.funnel.values, textinfo:'value+percent initial', marker:{color:['#2563eb','#d97706','#16a34a']}, connector:{line:{color:'#94a3b8'}}}], responsiveLayout({margin:{l:170,r:30,t:20,b:30}}), plotConfig);
-
-const sankeyLabels = evaluation.sankey.labels.map((label,index)=>index < 4 ? label : shortChartLabel(label));
-Plotly.newPlot('sankey-chart', [{type:'sankey', arrangement:'snap', node:{label:sankeyLabels, customdata:evaluation.sankey.labels, hovertemplate:'%{customdata}<br>%{value} record(s)<extra></extra>', color:['#2563eb','#16a34a','#d97706','#dc2626',...evaluation.exclusion_categories.map(()=>'#991b1b')], pad:18, thickness:22}, link:{source:evaluation.sankey.sources,target:evaluation.sankey.targets,value:evaluation.sankey.values}}], responsiveLayout({height:Math.max(390,120 + evaluation.exclusion_categories.length * 42),margin:{l:30,r:30,t:20,b:20}}), plotConfig);
-
-const decisionLabels = Object.keys(evaluation.decision_counts).filter(label=>evaluation.decision_counts[label] > 0);
-Plotly.newPlot('decision-chart', [{type:'pie',labels:decisionLabels,values:decisionLabels.map(label=>evaluation.decision_counts[label]),marker:{colors:decisionLabels.map(label=>decisionColors[label])},textinfo:'label+percent',textposition:'inside',insidetextorientation:'horizontal',hovertemplate:'%{label}: %{value} (%{percent})<extra></extra>'}], responsiveLayout({margin:{l:20,r:20,t:20,b:20},showlegend:false}), plotConfig);
+const stageData = {ai:evaluation, latest:{{ staged.charts | tojson }}};
+const decisionNames = {include:'Include', uncertain:'Maybe', exclude:'Exclude'};
+const funnelColors = {ai:['#2563eb','#d97706','#16a34a'],latest:['#2563eb','#a16207','#0f766e','#16a34a']};
+const stageNotes = {
+  funnel: {
+    ai: 'Initial title/abstract decisions only. Included here means Include on the first AI pass.',
+    latest: 'Counts actual full-text outcomes. An abstract Include carried forward without a full-text decision is not counted as Included at full text.',
+  },
+  sankey: {
+    ai: 'Follow initial AI decisions into broad AI exclusion categories.',
+    latest: 'Shows the latest saved decision for each screened record, including abstract decisions carried forward. These are not necessarily human decisions.',
+  },
+};
+function tsneTraces(data, field, order, colors) {
+  return order.map(value => {
+    const points = data.tsne_points.filter(point => point[field] === value);
+    const label = decisionNames[value] || value;
+    return {type:points.length <= 2000 ? 'scatter' : 'scattergl', mode:'markers', name:`${label} (n=${points.length})`,
+      x:points.map(point=>point.x), y:points.map(point=>point.y), text:points.map(point=>point.title),
+      customdata:points.map(point=>[decisionNames[point.decision] || point.decision, point.confidence, point.record_id]),
+      marker:{color:colors[value], size:8, opacity:.75},
+      hovertemplate:'<b>%{text}</b><br>Decision: %{customdata[0]}'
+        + (data === evaluation ? '<br>AI confidence: %{customdata[1]}' : '') + '<br>ID: %{customdata[2]}<extra></extra>'};
+  }).filter(trace=>trace.x.length);
+}
+const mapLayout = responsiveLayout({margin:{l:55,r:20,t:20,b:55},xaxis:{title:'t-SNE 1'},yaxis:{title:'t-SNE 2'},legend:{orientation:'h'}});
+function drawStagePanel(panel, stage) {
+  const data = stageData[stage];
+  const node = document.getElementById(`${panel}-chart`);
+  const note = document.getElementById(`${panel}-note`);
+  if (note && stageNotes[panel]) note.textContent = stageNotes[panel][stage];
+  switch (panel) {
+    case 'funnel':
+      return Plotly.react(node, [{type:'funnel', y:data.funnel.stages, x:data.funnel.values,
+        textinfo:'value+percent initial',marker:{color:funnelColors[stage]},connector:{line:{color:'#94a3b8'}}}],
+        responsiveLayout({margin:{l:200,r:30,t:20,b:30}}),plotConfig);
+    case 'sankey': {
+      const {labels,sources,targets,values} = data.sankey;
+      return Plotly.react(node,[{type:'sankey',arrangement:'snap',
+        node:{label:labels.map((label,index)=>index<4?label:shortChartLabel(label)),customdata:labels,
+          hovertemplate:'%{customdata}<br>%{value} record(s)<extra></extra>',
+          color:['#2563eb','#16a34a','#d97706','#dc2626',...labels.slice(4).map(()=>'#991b1b')],pad:18,thickness:22},
+        link:{source:sources,target:targets,value:values}}],
+        responsiveLayout({height:Math.max(360,120+(labels.length-4)*42),margin:{l:30,r:30,t:20,b:20}}),plotConfig);
+    }
+    case 'decision': {
+      const decisions = Object.keys(decisionNames).filter(label=>data.decision_counts[label] > 0);
+      return Plotly.react(node,[{type:'pie',sort:false,labels:decisions.map(label=>decisionNames[label]),
+        values:decisions.map(label=>data.decision_counts[label]),marker:{colors:decisions.map(label=>decisionColors[label])},
+        textinfo:'label+percent',textposition:'inside',insidetextorientation:'horizontal',
+        hovertemplate:'%{label}: %{value} (%{percent})<extra></extra>'}],
+        responsiveLayout({margin:{l:20,r:20,t:20,b:20},showlegend:false}),plotConfig);
+    }
+    case 'tsne-decision': {
+      const empty = document.getElementById('tsne-decision-empty');
+      const traces = tsneTraces(data,'decision',Object.keys(decisionColors),decisionColors);
+      empty.hidden = Boolean(traces.length);
+      node.hidden = !traces.length;
+      if (traces.length) return Plotly.react(node,traces,mapLayout,plotConfig);
+      Plotly.purge(node);
+    }
+  }
+}
+document.querySelectorAll('[data-stage-panel]').forEach(select => {
+  const render = () => drawStagePanel(select.dataset.stagePanel, select.value);
+  select.addEventListener('change',render);
+  render();
+});
 
 const confidenceLabels = Object.keys(evaluation.confidence_counts).filter(label=>evaluation.confidence_counts[label] > 0);
 Plotly.newPlot('confidence-chart', [{type:'pie',labels:confidenceLabels,values:confidenceLabels.map(label=>evaluation.confidence_counts[label]),marker:{colors:confidenceLabels.map(label=>confidenceColors[label])},textinfo:'label+percent',textposition:'inside',insidetextorientation:'horizontal',hovertemplate:'%{label}: %{value} (%{percent})<extra></extra>'}], responsiveLayout({margin:{l:20,r:20,t:20,b:20},showlegend:false}), plotConfig);
@@ -115,9 +238,7 @@ Plotly.newPlot('criteria-chart', [
 Plotly.newPlot('exclusion-chart', [{type:'bar',orientation:'h',y:evaluation.exclusion_categories.map(item=>item.label),x:evaluation.exclusion_categories.map(item=>item.count),customdata:evaluation.exclusion_categories.map(item=>item.label),marker:{color:'#dc2626'},text:evaluation.exclusion_categories.map(item=>item.count),textposition:'auto',hovertemplate:'%{customdata}<br>%{x} record(s)<extra></extra>'}], responsiveLayout({height:Math.max(390,100 + evaluation.exclusion_categories.length * 48),margin:{l:220,r:30,t:20,b:50},yaxis:{autorange:'reversed'}}), plotConfig);
 
 {% if evaluation.tsne_points %}
-function tsneTraces(field, order, colors) { return order.map(value => { const points=evaluation.tsne_points.filter(point=>point[field]===value); return {type:points.length <= 2000 ? 'scatter' : 'scattergl',mode:'markers',name:`${value} (n=${points.length})`,x:points.map(point=>point.x),y:points.map(point=>point.y),text:points.map(point=>point.title),customdata:points.map(point=>[point.decision,point.confidence,point.record_id]),marker:{color:colors[value],size:8,opacity:.75},hovertemplate:'<b>%{text}</b><br>Decision: %{customdata[0]}<br>Confidence: %{customdata[1]}<br>ID: %{customdata[2]}<extra></extra>'}; }).filter(trace=>trace.x.length); }
-Plotly.newPlot('tsne-decision-chart', tsneTraces('decision',['include','uncertain','exclude'],decisionColors), responsiveLayout({margin:{l:55,r:20,t:20,b:55},xaxis:{title:'t-SNE 1'},yaxis:{title:'t-SNE 2'},legend:{orientation:'h'}}), plotConfig);
-Plotly.newPlot('tsne-confidence-chart', tsneTraces('confidence',['high','medium','low'],confidenceColors), responsiveLayout({margin:{l:55,r:20,t:20,b:55},xaxis:{title:'t-SNE 1'},yaxis:{title:'t-SNE 2'},legend:{orientation:'h'}}), plotConfig);
+Plotly.newPlot('tsne-confidence-chart', tsneTraces(evaluation,'confidence',['high','medium','low'],confidenceColors), mapLayout, plotConfig);
 {% endif %}
 
 {% if metrics %}
