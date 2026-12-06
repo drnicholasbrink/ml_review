@@ -71,13 +71,26 @@ def test_audit_links_and_trace_do_not_mutate_project_or_call_model(tmp_path, mon
     assert "Cluster 0 · 2 records" in page.get_data(as_text=True)
     assert b'id="cluster-theme-announcement" class="visually-hidden" role="status"' in page.data
     assert b"plotly_hover" in page.data and b"plotly_click" in page.data
-    assert b"mode: 'text'" not in page.data
-    assert b"Show cluster themes" not in page.data
+    assert b"Representative paper" in page.data
+    assert b"Word cloud" in page.data
+    assert b"Show themes on the map" in page.data
+    assert b"About these themes" in page.data
+    assert b'id="cluster-map-labels" type="checkbox" aria-controls="cluster-map-label-layer"' in page.data
+    assert b'id="cluster-theme-limit"' in page.data
+    assert b'id="cluster-map-points" type="button" aria-pressed="true"' in page.data
+    assert b'id="cluster-map-cloud" type="button" aria-pressed="false"' in page.data
+    assert b'id="cluster-map-cloud-limit"' in page.data
+    assert b'aria-label="Themes positioned by t-SNE cluster" hidden' in page.data
+    assert b"Example papers" not in page.data
     assert b"Find paper trail" in page.data
     labels = client.get(f"{uri}/labels/run_001")
     assert labels.status_code == 200
     assert labels.json["run_id"] == "run_001"
     assert any("smoke" in term for term in labels.json["labels"]["1"])
+    smoke = labels.json["themes"]["1"]
+    assert smoke["record_count"] == smoke["background_count"] == smoke["abstract_count"] == 2
+    assert any(term["record_count"] == 2 and term["background_count"] == 0 for term in smoke["phrases"])
+    assert smoke["representative_by_limit"]["3"]["point_id"] in {"p2", "p4"}
 
     trail = client.get(f"{uri}/trace", query_string={"q": "10.1234/smoke"})
     assert trail.status_code == 200
@@ -172,6 +185,9 @@ def test_screening_outcome_scopes_map_themes_and_search_without_changes(tmp_path
     labels = client.get(f"{uri}/labels/run_002?outcome=include")
     assert labels.status_code == 200 and labels.json["outcome"] == "include"
     assert labels.json["labels"].keys() == {"0"}
+    only_cluster = labels.json["themes"]["0"]
+    assert only_cluster["record_count"] == 1 and only_cluster["background_count"] == 0
+    assert only_cluster["representative_by_limit"]["12"]["point_id"] == "p1"
     query = client.get(f"{uri}/search", query_string={"outcome":"include", "keywords":"urban"})
     assert query.status_code == 200 and query.json["keyword_matched_point_ids"] == ["p1"]
     assert query.json["clusters"][0]["size"] == 1

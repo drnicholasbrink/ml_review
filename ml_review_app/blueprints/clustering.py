@@ -7,7 +7,8 @@ import pandas as pd
 from flask import Blueprint, abort, current_app, flash, jsonify, redirect, render_template, request, url_for
 from openai import OpenAIError
 
-from ..services.cluster_evidence_service import build_cluster_evidence, build_cluster_labels
+from ..services.cluster_evidence_service import build_cluster_evidence
+from ..services.cluster_theme_service import build_cluster_theme_evidence
 from ..services.cluster_summary_service import (
     DEFAULT_MODEL,
     INPUT_MAX_BYTES,
@@ -205,8 +206,9 @@ def cluster_labels(project_id: str, run_id: str):
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
     _all_points, selected, _label = _scoped_frame(path, load_manifest(path), output, outcome)
-    labels = build_cluster_labels(selected)
-    return jsonify({"run_id": run_id, "outcome": outcome, "labels": labels})
+    themes = build_cluster_theme_evidence(selected)
+    labels = {cluster: [term["text"] for term in item["phrases"]] for cluster, item in themes.items()}
+    return jsonify({"run_id": run_id, "outcome": outcome, "labels": labels, "themes": themes})
 
 
 @bp.get("/trace")
