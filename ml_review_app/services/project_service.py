@@ -152,21 +152,16 @@ def invalidate_evaluation(manifest: dict[str, Any]) -> None:
     manifest.pop("human_evaluation", None)
 
 
-def invalidate_extraction(manifest: dict[str, Any]) -> None:
-    """Clear extraction references after final screening decisions change."""
+EXTRACTION_FILE_KEYS = {
+    "ai_extraction_full_results", "ai_extraction_full_results_json", "study_characteristics",
+    "effect_estimates", "extraction_summary",
+}
 
-    files = manifest.setdefault("files", {})
-    for key in (
-        "ai_extraction_full_results", "ai_extraction_full_results_json", "study_characteristics",
-        "effect_estimates", "extraction_summary",
-    ):
-        files.pop(key, None)
-    for key in (
-        "extraction_rows", "extraction_candidate_rows", "extraction_confidence_counts",
-        "extraction_completeness_counts", "extraction_model", "extraction_include_uncertain",
-        "extraction_last_scope",
-    ):
-        manifest.pop(key, None)
+
+def invalidate_extraction(manifest: dict[str, Any]) -> None:
+    """Retain extraction output references and settings, but mark them stale."""
+    manifest["extraction_stale"] = True
+    manifest["extraction_input_revision"] = uuid.uuid4().hex
 
 
 def list_projects(runtime_dir: Path) -> list[dict[str, Any]]:

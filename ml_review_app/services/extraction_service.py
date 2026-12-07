@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Literal
@@ -91,8 +92,7 @@ def extraction_candidates(screening_df: pd.DataFrame, *, include_uncertain: bool
     if screening_df.empty or "ai_decision" not in screening_df.columns:
         raise ValueError("Screening results are empty or missing ai_decision")
     screening_df = screening_df.reset_index(drop=True).copy()
-    if "record_key" not in screening_df:
-        screening_df["record_key"] = [screening_record_key(row, index) for index, row in screening_df.iterrows()]
+    screening_df["record_key"] = [_record_key(row, index) for index, row in screening_df.iterrows()]
     decisions = screening_df.get("final_decision", screening_df["ai_decision"]).fillna("").astype(str).str.lower()
     allowed = {"include", "uncertain"} if include_uncertain else {"include"}
     return screening_df[decisions.isin(allowed)].copy().reset_index(drop=True)
@@ -214,6 +214,70 @@ def _flatten_result(
     return result
 
 
+def extraction_preflight(
+    candidates: pd.DataFrame,
+    criteria: str,
+    output_csv: Path,
+    *,
+    model: str,
+    full_text_files: dict[str, Path],
+    resume: bool = True,
+) -> tuple[dict[str, str], pd.DataFrame, dict[str, int]]:
+    """Verify cache entries against the same inputs used by extraction."""
+    expected_configs: dict[str, str] = {}
+    for index, row in candidates.iterrows():
+        key = _record_key(row, index)
+        full_text_pdf = full_text_files.get(key)
+        if full_text_pdf and full_text_pdf.is_file():
+            with full_text_pdf.open("rb") as pdf:
+                source_hash = hashlib.file_digest(pdf, "sha256").hexdigest()
+        else:
+            title = "" if pd.isna(row.get("Title")) else str(row.get("Title", ""))
+            abstract = "" if pd.isna(row.get("Abstract")) else str(row.get("Abstract", ""))
+            source_hash = hashlib.sha256(f"{title}\n{abstract}".encode()).hexdigest()
+        expected_configs[key] = _configuration_hash(criteria, model, source_hash)
+    existing = pd.DataFrame()
+    cached_keys = set()
+    if resume and output_csv.is_file():
+        try:
+            checkpoint = pd.read_csv(
+                output_csv, dtype={"extraction_record_key": str, "extraction_config_hash": str}
+            )
+        except (pd.errors.EmptyDataError, pd.errors.ParserError, UnicodeDecodeError) as exc:
+            raise ValueError("The extraction checkpoint cannot be read; leave it intact and inspect it before resuming.") from exc
+        required = {"extraction_config_hash", "extraction_record_key"}
+        if required.issubset(checkpoint.columns):
+            existing_keys = checkpoint["extraction_record_key"].fillna("")
+            cached_keys = {key for key in existing_keys if key}
+            matches = [
+                key in expected_configs and config == expected_configs[key]
+                for key, config in zip(existing_keys, checkpoint["extraction_config_hash"], strict=True)
+            ]
+            existing = checkpoint.loc[matches].drop_duplicates("extraction_record_key", keep="last").copy()
+    eligible_keys = set(expected_configs)
+    return expected_configs, existing, {
+        "reusable": len(existing),
+        "new": len(eligible_keys - cached_keys),
+        "changed": len(eligible_keys & cached_keys) - len(existing),
+        "removed": len(cached_keys - eligible_keys),
+        "remaining": len(eligible_keys) - len(existing),
+    }
+
+
+def _write_checkpoint(frame: pd.DataFrame, output_csv: Path) -> None:
+    # Render the next snapshot next to the checkpoint; readers see a complete
+    # old or new CSV rather than a partially written file.
+    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", newline="",
+                                     prefix=".extraction-", dir=output_csv.parent, delete=False) as handle:
+        temp_path = Path(handle.name)
+        try:
+            frame.to_csv(handle, index=False)
+            handle.close()
+            temp_path.replace(output_csv)
+        finally:
+            temp_path.unlink(missing_ok=True)
+
+
 def extract_csv(
     screening_csv: Path,
     criteria: str,
@@ -236,32 +300,10 @@ def extract_csv(
     if not candidate_count:
         raise ValueError("No included records are available for extraction")
     batch = candidates.head(limit).copy() if limit is not None else candidates
-    candidate_keys = {_record_key(row, index) for index, row in candidates.iterrows()}
     full_text_files = full_text_files or {}
-    expected_configs: dict[str, str] = {}
-    for index, row in candidates.iterrows():
-        key = _record_key(row, index)
-        full_text_pdf = full_text_files.get(key)
-        if full_text_pdf and full_text_pdf.is_file():
-            source_bytes = full_text_pdf.read_bytes()
-        else:
-            title = "" if pd.isna(row.get("Title")) else str(row.get("Title", ""))
-            abstract = "" if pd.isna(row.get("Abstract")) else str(row.get("Abstract", ""))
-            source_bytes = f"{title}\n{abstract}".encode()
-        source_hash = hashlib.sha256(source_bytes).hexdigest()
-        expected_configs[key] = _configuration_hash(criteria, model, source_hash)
-    existing = pd.DataFrame()
-    if resume and output_csv.exists():
-        existing = pd.read_csv(output_csv)
-        if {"extraction_config_hash", "extraction_record_key"}.issubset(existing.columns):
-            existing_keys = existing["extraction_record_key"].fillna("").astype(str)
-            matches = [
-                key in candidate_keys and str(config) == expected_configs.get(key)
-                for key, config in zip(existing_keys, existing["extraction_config_hash"], strict=False)
-            ]
-            existing = existing.loc[matches].drop_duplicates("extraction_record_key", keep="last").copy()
-        else:
-            existing = pd.DataFrame()
+    expected_configs, existing, _ = extraction_preflight(
+        candidates, criteria, output_csv, model=model, full_text_files=full_text_files, resume=resume
+    )
     processed = set(existing.get("extraction_record_key", pd.Series(dtype="object")).fillna("").astype(str))
     rows = existing.to_dict(orient="records")
     batch_keys = [_record_key(row, index) for index, row in batch.iterrows()]
@@ -296,14 +338,14 @@ def extract_csv(
             full_text_pdf=full_text_pdf,
         ))
         processed.add(key)
-        pd.DataFrame(rows).to_csv(output_csv, index=False)
+        _write_checkpoint(pd.DataFrame(rows), output_csv)
         completed += 1
         if progress_callback:
             progress_callback(completed, len(batch), f"Extracted {completed} of {len(batch)} records")
     result = pd.DataFrame(rows)
     if result.empty:
         raise ValueError("No extraction results were produced")
-    result.to_csv(output_csv, index=False)
+    _write_checkpoint(result, output_csv)
     if progress_callback:
         progress_callback(len(batch), len(batch), "Extraction artifacts ready")
     return result, candidate_count
